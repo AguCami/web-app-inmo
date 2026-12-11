@@ -1,5 +1,5 @@
 /**
- * La versión en una esquina, chiquita: para saber de un vistazo si lo que se
+ * La versión abajo al medio, discreta: para saber de un vistazo si lo que se
  * ve es lo último que se publicó. Se muestra «mayor.menor» de package.json;
  * cada cambio publicado sube el número.
  */

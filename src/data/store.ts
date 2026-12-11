@@ -14,7 +14,7 @@ import type {
   Propiedad,
   ValorIndice,
 } from '../domain/types';
-import { completarItems, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
+import { ajustarAlCobrado, completarItems, sinAjusteAlCobrar, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
 import { armarLiquidacion } from '../domain/liquidaciones';
 import { sanear, type ColeccionBorrable } from '../domain/integridad';
 import { hoy, nuevoId, periodoActual } from '../domain/util';
@@ -97,6 +97,8 @@ interface EstadoApp {
   anularCuota: (cuotaId: ID) => void;
   /** Pone los importes de los servicios que se completan al cobrar (por posición del ítem). */
   completarCuota: (cuota: Cuota, montos: Map<number, number>) => void;
+  /** Si se cobra menos que el saldo, descuenta la diferencia: no hay pagos parciales. */
+  ajustarCuotaAlCobro: (cuotaId: ID, monto: number) => void;
   /** Da por pagadas todas las cuotas hasta ese mes (sin recibo ni liquidación). Devuelve cuántas. */
   saldarHasta: (periodo: Periodo) => number;
   /** Devuelve el pago ya creado, con su número de recibo, para poder emitirlo. */
@@ -399,6 +401,12 @@ export const useApp = create<EstadoApp>((set, get) => {
         cuotas: db.cuotas.map((c) => (c.id === cuota.id ? completarItems(cuota, montos) : c)),
       })),
 
+    ajustarCuotaAlCobro: (cuotaId, monto) =>
+      mutar((db) => ({
+        ...db,
+        cuotas: db.cuotas.map((c) => (c.id === cuotaId ? ajustarAlCobrado(c, db.pagos, monto) : c)),
+      })),
+
     registrarPago: (pago) => {
       const nuevo: Pago = {
         ...pago,
@@ -410,7 +418,10 @@ export const useApp = create<EstadoApp>((set, get) => {
     },
 
     eliminarPago: (pagoId) =>
-      mutar((db) => ({ ...db, pagos: db.pagos.filter((p) => p.id !== pagoId) })),
+      mutar((db) => {
+        const pagos = db.pagos.filter((p) => p.id !== pagoId);
+        return { ...db, pagos, cuotas: db.cuotas.map((c) => sinAjusteAlCobrar(c, pagos)) };
+      }),
 
     generarLiquidaciones: (periodo) => {
       const db = get().db;

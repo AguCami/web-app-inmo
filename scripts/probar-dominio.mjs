@@ -334,6 +334,17 @@ ok('el desglose suma lo cobrado', cobradoServ.desglose.reduce((a, p) => a + p.mo
 ok('los honorarios siguen siendo solo sobre el alquiler', conServ.neto === 110000, String(conServ.neto));
 ok('sin servicios no hay desglose', enEfectivo.items[0].desglose === undefined);
 
+/* ── No hay pagos parciales: cobrar menos cancela la cuota ── */
+const cuotaAj = { id: 'qa', contratoId: 'c1', periodo: '2026-10', vencimiento: '2026-10-10', moneda: 'ARS',
+  items: [{ descripcion: 'Alquiler', monto: 100000, tipo: 'alquiler' }], total: 100000, estado: 'pendiente' };
+const ajustada = cobranzas.ajustarAlCobrado(cuotaAj, [], 95000);
+const pagoAj = { id: 'pz', cuotaId: 'qa', fecha: '2026-10-05', monto: 95000, moneda: 'ARS', medio: 'efectivo' };
+ok('cobrar menos deja la cuota en lo cobrado', ajustada.total === 95000, String(ajustada.total));
+ok('y no queda saldo pendiente', cobranzas.saldoDeCuota(ajustada, [pagoAj]) === 0);
+ok('el descuento figura en la cuota', ajustada.items.some((i) => i.monto === -5000));
+ok('cobrar el total no agrega nada', cobranzas.ajustarAlCobrado(cuotaAj, [], 100000) === cuotaAj);
+ok('al borrar el cobro se deshace el ajuste', cobranzas.sinAjusteAlCobrar(ajustada, []).total === 100000);
+
 /* ── Lo saldado al empezar no se vuelve a liquidar ── */
 const ctxPrevio = ctxLiq('efectivo');
 ctxPrevio.pagos = cobranzas.pagosDeSaldoPrevio(ctxPrevio.cuotas, [], '2026-10');

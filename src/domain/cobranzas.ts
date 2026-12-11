@@ -291,6 +291,32 @@ export function completarItems(cuota: Cuota, montos: Map<number, number>): Cuota
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
 }
 
+/** Cómo figura en la cuota (y en el recibo) lo que se dejó de cobrar. */
+export const AJUSTE_AL_COBRAR = 'Ajuste acordado al cobrar';
+
+/**
+ * No hay pagos parciales: lo que se cobra cancela la cuota. Si se cobra menos
+ * que el saldo, la diferencia se descuenta de la cuota como un ajuste, así no
+ * queda deuda y el recibo muestra el descuento.
+ */
+export function ajustarAlCobrado(cuota: Cuota, pagos: Pago[], monto: number): Cuota {
+  const diferencia = redondear(saldoDeCuota(cuota, pagos) - monto);
+  if (diferencia <= 0.01) return cuota;
+  const items: ItemCuota[] = [
+    ...cuota.items,
+    { descripcion: AJUSTE_AL_COBRAR, monto: -diferencia, tipo: 'alquiler' },
+  ];
+  return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
+}
+
+/** Al borrar el último cobro de una cuota, el ajuste que se hizo al cobrar se deshace. */
+export function sinAjusteAlCobrar(cuota: Cuota, pagos: Pago[]): Cuota {
+  if (pagos.some((p) => p.cuotaId === cuota.id)) return cuota;
+  if (!cuota.items.some((i) => i.descripcion === AJUSTE_AL_COBRAR)) return cuota;
+  const items = cuota.items.filter((i) => i.descripcion !== AJUSTE_AL_COBRAR);
+  return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
+}
+
 /**
  * Marca de los pagos que se cargan al empezar a usar la app: meses que ya se
  * cobraron y se rindieron por fuera. No llevan recibo y no entran en las

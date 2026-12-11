@@ -34,6 +34,7 @@ export function PagoModal({
   const db = useDb();
   const registrar = useApp((e) => e.registrarPago);
   const completarCuota = useApp((e) => e.completarCuota);
+  const ajustarCuota = useApp((e) => e.ajustarCuotaAlCobro);
 
   const contrato = db.contratos.find((c) => c.id === cuota.contratoId);
   const inquilino = db.personas.find((p) => p.id === contrato?.inquilinoId);
@@ -96,6 +97,8 @@ export function PagoModal({
                   new Map(aCompletar.map(({ indice }) => [indice, Number(servicios[indice]) || 0])),
                 );
               }
+              // Lo que se cobra cancela la cuota: si es menos, la diferencia se descuenta.
+              ajustarCuota(cuota.id, montoNum);
               const pago = registrar({
                 cuotaId: cuota.id,
                 fecha,
@@ -200,7 +203,7 @@ export function PagoModal({
           etiqueta="Monto"
           ayuda={
             quedaSaldo > 0.01
-              ? `Quedarían ${formatearMoneda(quedaSaldo, cuota.moneda)} sin cobrar`
+              ? `Cancela la cuota: se descuentan ${formatearMoneda(quedaSaldo, cuota.moneda)} y no queda saldo pendiente`
               : 'Cancela la cuota'
           }
         >

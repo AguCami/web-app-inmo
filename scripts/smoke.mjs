@@ -159,6 +159,13 @@ const ipcSep26 = await pagina.locator('input[aria-label="IPC nacional · INDEC d
 comprobar('y el IPC nacional, del INDEC', ipcSep26 === '9701.2', ipcSep26);
 
 /* ── 2. Cobrar baja la deuda y persiste ──────────────────────────── */
+// Los honorarios del mes antes de cobrar: después tienen que subir solos.
+const honorarios = () =>
+  pagina.locator('.dato', { hasText: 'Tus honorarios' }).locator('.dato__valor').first().textContent();
+await pagina.goto(`${BASE}/#/liquidaciones`, { waitUntil: 'networkidle' });
+await pagina.waitForTimeout(300);
+const honorariosAntes = await honorarios();
+
 await pagina.goto(`${BASE}/#/cobranzas`, { waitUntil: 'networkidle' });
 
 // Se mira «Falta cobrar» y no «Vencido»: lo vencido depende del día del mes,
@@ -178,18 +185,21 @@ await pagina.reload({ waitUntil: 'networkidle' });
 await pagina.waitForTimeout(300);
 comprobar('la cobranza persiste tras recargar', (await faltaCobrar()) === despues);
 
-/* ── 3. La cobranza tardía se rinde en una complementaria ────────── */
-await pagina.goto(`${BASE}/#/liquidaciones`, { waitUntil: 'networkidle' });
+/* ── 3. Las liquidaciones se arman solas con cada cobro ──────────── */
+// Ya no hay botón «Generar»: al entrar a Liquidaciones los borradores del
+// mes se rearman con lo último cobrado. El cobro de arriba tiene que sumar
+// honorarios, y volver a entrar no tiene que duplicar nada.
 const filas = () => pagina.locator('.item').count();
-const filasAntes = await filas();
-await pagina.locator('button', { hasText: 'Generar' }).click();
-await pagina.waitForTimeout(400);
-comprobar('la cobranza tardía se liquida', (await filas()) > filasAntes);
-
+await pagina.goto(`${BASE}/#/liquidaciones`, { waitUntil: 'networkidle' });
+await pagina.waitForTimeout(300);
+const honorariosDespues = await honorarios();
+comprobar('el cobro entra solo en la liquidación', honorariosDespues !== honorariosAntes,
+  `${honorariosAntes?.trim()} → ${honorariosDespues?.trim()}`);
 const filasMedio = await filas();
-await pagina.locator('button', { hasText: 'Generar' }).click();
-await pagina.waitForTimeout(400);
-comprobar('generar de nuevo no duplica', (await filas()) === filasMedio);
+comprobar('hay liquidaciones del mes', filasMedio > 0);
+await pagina.reload({ waitUntil: 'networkidle' });
+await pagina.waitForTimeout(300);
+comprobar('volver a entrar no duplica', (await filas()) === filasMedio);
 
 /* ── 4. El cronograma de ajustes se calcula ──────────────────────── */
 await pagina.goto(`${BASE}/#/contratos`, { waitUntil: 'networkidle' });
@@ -205,8 +215,13 @@ comprobar('marca cuál rige hoy', (await pagina.locator('.tramo--vigente').count
 await pagina.goto(`${BASE}/#/personas`, { waitUntil: 'networkidle' });
 await pagina.locator('button', { hasText: 'Nueva persona' }).click();
 await pagina.waitForSelector('[role="dialog"]');
-await pagina.locator('[role="dialog"] input').first().fill('Prueba Automatizada');
-await pagina.locator('[role="dialog"] button', { hasText: 'Guardar' }).click();
+// Obligatorios: nombre, qué es, número de documento y teléfono.
+const dialogo = pagina.locator('[role="dialog"]');
+await dialogo.locator('label', { hasText: 'Nombre y apellido' }).locator('input').fill('Prueba Automatizada');
+await dialogo.locator('label.pastilla', { hasText: 'Inquilino' }).locator('input').check();
+await dialogo.locator('label', { hasText: 'Número *' }).locator('input').fill('30111222');
+await dialogo.locator('label', { hasText: 'Teléfono *' }).locator('input').fill('3511234567');
+await dialogo.locator('button', { hasText: 'Guardar' }).click();
 await pagina.waitForTimeout(300);
 await pagina.locator('.buscador input').fill('Prueba Automatizada');
 await pagina.waitForTimeout(300);
@@ -346,9 +361,10 @@ comprobar(
 );
 comprobar('el importe va también en letras', /Pesos .+ con \d\d\/100/.test(pdf));
 comprobar('el recibo lleva el logo embebido', pdf.includes('/DCTDecode'));
+// Ya no hay pagos parciales: cobrar otro importe cancela la cuota.
 comprobar(
-  'un pago parcial avisa que la cuota no queda saldada',
-  pdf.includes('Pago parcial: la cuota no queda cancelada'),
+  'cobrar otro importe no deja la cuota como pago parcial',
+  !pdf.includes('Pago parcial'),
 );
 
 // Los recibos se reimprimen desde el contrato, no desde Cobranzas.
@@ -440,9 +456,18 @@ comprobar(
   /art\. 899/.test(await pagina.locator('[role="dialog"] .nota--critico').first().textContent()),
 );
 
+// Los servicios del mes (luz, agua) se completan al cobrar: sin eso el
+// botón queda bloqueado por otro motivo.
+const completarServicios = async () => {
+  for (const servicio of await pagina.locator('[role="dialog"] input[placeholder="Importe"]').all()) {
+    await servicio.fill('0');
+  }
+};
+
 // El atajo lleva a cobrar la más vieja, que sí se puede.
 await pagina.locator('[role="dialog"] button', { hasText: 'primero' }).click();
 await pagina.waitForTimeout(400);
+await completarServicios();
 comprobar('ofrece saltar a la más vieja, que no está frenada', await botonCobrar.isEnabled());
 await pagina.locator('[role="dialog"] button', { hasText: 'Cancelar' }).click();
 await pagina.waitForTimeout(300);
@@ -451,6 +476,7 @@ await pagina.waitForTimeout(300);
 await pagina.locator('button', { hasText: 'Cobrar' }).first().click();
 await pagina.waitForSelector('[role="dialog"]');
 await pagina.locator('[role="dialog"] input[type="checkbox"]').check();
+await completarServicios();
 await pagina.waitForTimeout(200);
 comprobar('se puede forzar dejando constancia', await botonCobrar.isEnabled());
 const reciboConReserva = await bajarPDF(() => botonCobrar.click());
@@ -467,7 +493,7 @@ await pagina.waitForSelector('[role="dialog"]');
 await pagina.waitForTimeout(300);
 
 const liquidacion = await bajarPDF(() =>
-  pagina.locator('[role="dialog"] button', { hasText: 'Descargar PDF' }).click(),
+  pagina.locator('[role="dialog"] button', { hasText: 'Recibo' }).click(),
 );
 const textoLiq = liquidacion.bytes.toString('latin1');
 comprobar(
@@ -477,7 +503,7 @@ comprobar(
 );
 comprobar(
   'el archivo se llama por su número y su propietario',
-  /^Liquidacion LIQ-[\d-]+ - .+\.pdf$/.test(liquidacion.nombre),
+  /^Recibo LIQ-[\d-]+ - .+\.pdf$/.test(liquidacion.nombre),
   liquidacion.nombre,
 );
 // Chrome descarta el nombre entero si tiene un solo carácter fuera de ASCII:
@@ -486,11 +512,8 @@ comprobar(
   'y no tiene acentos, que harían que el navegador lo descarte',
   /^[\x20-\x7E]+$/.test(liquidacion.nombre),
 );
-comprobar('dice el neto a transferir', textoLiq.includes('NETO A TRANSFERIR'));
-comprobar(
-  'y explica que se rinde lo cobrado, no lo facturado',
-  textoLiq.includes('Se liquida lo efectivamente cobrado'),
-);
+comprobar('dice lo que se le liquida al propietario', textoLiq.includes('AL PROPIETARIO'));
+comprobar('y separa los alquileres cobrados', textoLiq.includes('Alquileres cobrados en el per'));
 await pagina.locator('[role="dialog"] button[aria-label], [role="dialog"] button').last().isVisible();
 await pagina.keyboard.press('Escape');
 await pagina.waitForTimeout(300);

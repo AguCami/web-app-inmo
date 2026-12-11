@@ -1,5 +1,10 @@
 import type { BaseDatos } from '../domain/types';
-import { cerrarSaldosParciales, numerarRecibos } from '../domain/cobranzas';
+import {
+  cerrarSaldosParciales,
+  fijarUltimoCobroCerrado,
+  numerarRecibos,
+  recalcularAlquileres,
+} from '../domain/cobranzas';
 import { sanear } from '../domain/integridad';
 import { aBase64, borrarArchivos, desdeBase64 } from './archivos';
 import { crearBaseDemo, VERSION_BD } from './seed';
@@ -66,8 +71,14 @@ export function conRecibos(db: BaseDatos): BaseDatos {
  * que quedaron con saldo, se cierran en lo que se cobró.
  */
 export function sinSaldosParciales(db: BaseDatos): BaseDatos {
-  const { cuotas, liquidaciones } = cerrarSaldosParciales(db.cuotas, db.pagos, db.liquidaciones);
-  return cuotas === db.cuotas ? db : { ...db, cuotas, liquidaciones };
+  const cerradas = cerrarSaldosParciales(db.cuotas, db.pagos, db.liquidaciones);
+  // Si el último cobro de un contrato fue uno de esos, ese es el alquiler.
+  const fijadas = fijarUltimoCobroCerrado(db.contratos, cerradas.cuotas, db.pagos);
+  let cuotas = fijadas.cuotas;
+  for (const { contrato, desde } of fijadas.recalcular) {
+    cuotas = recalcularAlquileres(contrato, cuotas, db.pagos, db.indices, desde);
+  }
+  return cuotas === db.cuotas ? db : { ...db, cuotas, liquidaciones: cerradas.liquidaciones };
 }
 
 export function guardarBase(db: BaseDatos): void {

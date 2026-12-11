@@ -379,6 +379,22 @@ ok('y no sale otra liquidación por la diferencia',
   liqs.proporcionPendiente(cerradas.cuotas[0], [pagoViejo], cerradas.liquidaciones) === 0);
 ok('sin saldos viejos no cambia nada', cobranzas.cerrarSaldosParciales(cerradas.cuotas, [pagoViejo], []).cuotas === cerradas.cuotas);
 
+/* ── Si el último cobro fue uno de esos, ese es el alquiler ── */
+const ctoUlt = { ...ctoPact, id: 'c1' };
+const cuoSep = { id: 's9', contratoId: 'c1', periodo: '2026-09', vencimiento: '2026-09-10', moneda: 'ARS',
+  items: [{ descripcion: 'Alquiler', monto: 90000, tipo: 'alquiler', montoOriginal: 100000 }], total: 90000, estado: 'pagada' };
+const cuoOct = { id: 's10', contratoId: 'c1', periodo: '2026-10', vencimiento: '2026-10-10', moneda: 'ARS',
+  items: [{ descripcion: 'Alquiler', monto: 97000, tipo: 'alquiler', montoOriginal: 100000 }], total: 97000, estado: 'pagada' };
+const cuoNov = { id: 's11', contratoId: 'c1', periodo: '2026-11', vencimiento: '2026-11-10', moneda: 'ARS',
+  items: [{ descripcion: 'Alquiler', monto: 110000, tipo: 'alquiler' }], total: 110000, estado: 'pendiente' };
+const pagosUlt = [{ id: 'a', cuotaId: 's9', monto: 90000 }, { id: 'b', cuotaId: 's10', monto: 97000 }];
+const fij = cobranzas.fijarUltimoCobroCerrado([ctoUlt], [cuoSep, cuoOct, cuoNov], pagosUlt);
+ok('el último cobro cerrado pasa a ser el alquiler', fij.cuotas[1].items[0].pactado === true);
+ok('los anteriores no', fij.cuotas[0].items[0].pactado === undefined);
+const recUlt = cobranzas.recalcularAlquileres(ctoUlt, fij.cuotas, pagosUlt, [], fij.recalcular[0].desde);
+ok('la cuota siguiente se recalcula sobre ese valor', recUlt[2].total === 106700, String(recUlt[2].total));
+ok('si ya está fijado no vuelve a tocarlo', cobranzas.fijarUltimoCobroCerrado([ctoUlt], fij.cuotas, pagosUlt).recalcular.length === 0);
+
 /* ── Lo saldado al empezar no se vuelve a liquidar ── */
 const ctxPrevio = ctxLiq('efectivo');
 ctxPrevio.pagos = cobranzas.pagosDeSaldoPrevio(ctxPrevio.cuotas, [], '2026-10');

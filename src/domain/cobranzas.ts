@@ -390,6 +390,40 @@ export function cerrarSaldosParciales(
 }
 
 /**
+ * En cada contrato, si la última cuota cobrada se cerró en lo cobrado (por
+ * venir de cuando había pagos parciales), lo cobrado pasa a ser el valor del
+ * alquiler, igual que en un cobro nuevo. Solo la última: un cobro de meses
+ * atrás seguido de otros normales no cambia el alquiler de hoy.
+ * Devuelve las contrataciones tocadas con el período desde el que recalcular.
+ */
+export function fijarUltimoCobroCerrado(
+  contratos: Contrato[],
+  cuotas: Cuota[],
+  pagos: Pago[],
+): { cuotas: Cuota[]; recalcular: { contrato: Contrato; desde: Periodo }[] } {
+  const cobradas = new Set(pagos.map((p) => p.cuotaId));
+  const recalcular: { contrato: Contrato; desde: Periodo }[] = [];
+  let resultado = cuotas;
+  for (const contrato of contratos) {
+    const ultima = cuotas
+      .filter((c) => c.contratoId === contrato.id && c.estado !== 'anulada' && cobradas.has(c.id))
+      .sort((a, b) => b.periodo.localeCompare(a.periodo))[0];
+    if (!ultima) continue;
+    const indice = ultima.items.findIndex(
+      (i) => i.tipo === 'alquiler' && !i.pactado && i.montoOriginal !== undefined && i.monto > 0,
+    );
+    if (indice === -1) continue;
+    const fijada = {
+      ...ultima,
+      items: ultima.items.map((item, i) => (i === indice ? { ...item, pactado: true } : item)),
+    };
+    resultado = resultado.map((c) => (c.id === ultima.id ? fijada : c));
+    recalcular.push({ contrato, desde: ultima.periodo });
+  }
+  return { cuotas: resultado, recalcular };
+}
+
+/**
  * Vuelve a poner el alquiler en las cuotas del contrato posteriores a
  * `despuesDe` que todavía no se cobraron, con el valor que rige ahora
  * (después de fijar o deshacer un valor pactado). Lo cobrado no se toca.

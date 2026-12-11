@@ -14,7 +14,7 @@ import type {
   Propiedad,
   ValorIndice,
 } from '../domain/types';
-import { completarItems, fijarAlquilerAlCobrar, recalcularAlquileres, sinAlquilerFijado, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
+import { completarItems, fijarAlquilerAlCobrar, fijarAlquilerManual, recalcularAlquileres, sinAlquilerFijado, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
 import { armarLiquidacion } from '../domain/liquidaciones';
 import { sanear, type ColeccionBorrable } from '../domain/integridad';
 import { hoy, nuevoId, periodoActual } from '../domain/util';
@@ -102,6 +102,8 @@ interface EstadoApp {
    * alquiler del contrato y las cuotas siguientes se recalculan sobre él.
    */
   ajustarCuotaAlCobro: (cuotaId: ID, monto: number) => void;
+  /** Cambia a mano el alquiler de una cuota sin cobrar; las siguientes se recalculan. */
+  cambiarAlquilerDeCuota: (cuotaId: ID, monto: number) => void;
   /** Da por pagadas todas las cuotas hasta ese mes (sin recibo ni liquidación). Devuelve cuántas. */
   saldarHasta: (periodo: Periodo) => number;
   /** Devuelve el pago ya creado, con su número de recibo, para poder emitirlo. */
@@ -415,6 +417,18 @@ export const useApp = create<EstadoApp>((set, get) => {
         const fijada = fijarAlquilerAlCobrar(cuota, db.pagos, monto);
         if (fijada === cuota) return db;
         let cuotas = db.cuotas.map((c) => (c.id === cuotaId ? fijada : c));
+        const contrato = db.contratos.find((c) => c.id === cuota.contratoId);
+        if (contrato) cuotas = recalcularAlquileres(contrato, cuotas, db.pagos, db.indices, cuota.periodo);
+        return { ...db, cuotas };
+      }),
+
+    cambiarAlquilerDeCuota: (cuotaId, monto) =>
+      mutar((db) => {
+        const cuota = db.cuotas.find((c) => c.id === cuotaId);
+        if (!cuota || db.pagos.some((p) => p.cuotaId === cuotaId)) return db;
+        const cambiada = fijarAlquilerManual(cuota, monto);
+        if (cambiada === cuota) return db;
+        let cuotas = db.cuotas.map((c) => (c.id === cuotaId ? cambiada : c));
         const contrato = db.contratos.find((c) => c.id === cuota.contratoId);
         if (contrato) cuotas = recalcularAlquileres(contrato, cuotas, db.pagos, db.indices, cuota.periodo);
         return { ...db, cuotas };

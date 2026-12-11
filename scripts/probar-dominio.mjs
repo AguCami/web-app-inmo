@@ -395,6 +395,15 @@ const recUlt = cobranzas.recalcularAlquileres(ctoUlt, fij.cuotas, pagosUlt, [], 
 ok('la cuota siguiente se recalcula sobre ese valor', recUlt[2].total === 106700, String(recUlt[2].total));
 ok('si ya está fijado no vuelve a tocarlo', cobranzas.fijarUltimoCobroCerrado([ctoUlt], fij.cuotas, pagosUlt).recalcular.length === 0);
 
+/* ── El valor de la cuota se puede cambiar a mano ── */
+const cuotaAMano = cobranzas.fijarAlquilerManual(cuotaNov, 105000);
+ok('cambiar a mano deja el alquiler en ese valor', cuotaAMano.total === 105000 && cuotaAMano.items[0].pactado === true);
+ok('y recuerda el calculado', cuotaAMano.items[0].montoOriginal === 110000);
+const vuelta = cobranzas.fijarAlquilerManual(cuotaAMano, 110000);
+ok('volver al calculado deja de ser valor pactado', vuelta.items[0].pactado === undefined && vuelta.items[0].montoOriginal === undefined);
+ok('el valor a mano rige para las actualizaciones',
+  contratos.montoVigente(ctoPact, '2027-02', [], contratos.montosPactados(ctoPact, [cuotaAMano])) === 115500);
+
 /* ── Lo saldado al empezar no se vuelve a liquidar ── */
 const ctxPrevio = ctxLiq('efectivo');
 ctxPrevio.pagos = cobranzas.pagosDeSaldoPrevio(ctxPrevio.cuotas, [], '2026-10');

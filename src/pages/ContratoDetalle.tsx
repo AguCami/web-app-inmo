@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Encabezado } from '../components/Encabezado';
 import {
   Avatar,
+  Campo,
   Dato,
   Item,
   Panel,
@@ -37,7 +38,7 @@ import {
 } from '../domain/cobranzas';
 import { cronogramaAjustes, ETIQUETA_INDICE, montosPactados, montoVigente, vigenciaContrato } from '../domain/contratos';
 import { direccionDe } from '../domain/propiedades';
-import type { Cuota, Novedad } from '../domain/types';
+import type { Contrato, Cuota, Novedad } from '../domain/types';
 import {
   documentoDe,
   formatearFecha,
@@ -161,6 +162,8 @@ export default function ContratoDetalle() {
             pie={`${formatearFecha(contrato.fechaInicio)} → ${formatearFecha(contrato.fechaFin)}`}
           />
         </div>
+
+        <ValorCuotaActual contrato={contrato} />
 
         <div className="fila no-imprimir">
           <Segmentos
@@ -482,5 +485,73 @@ export default function ContratoDetalle() {
         <NovedadModal novedad={novedadAbierta} onCerrar={() => setNovedadAbierta(null)} />
       )}
     </>
+  );
+}
+
+/**
+ * Cobranza: el valor de la cuota de este mes, para cambiarlo a mano cuando
+ * haga falta. Rige desde este mes y las actualizaciones siguientes se
+ * calculan sobre él. Una cuota ya cobrada no se toca: ahí lo cobrado ya es
+ * el alquiler.
+ */
+function ValorCuotaActual({ contrato }: { contrato: Contrato }) {
+  const db = useDb();
+  const cambiar = useApp((e) => e.cambiarAlquilerDeCuota);
+  const periodo = periodoActual();
+  const cuota = db.cuotas.find(
+    (c) => c.contratoId === contrato.id && c.periodo === periodo && c.estado !== 'anulada',
+  );
+  const alquiler = cuota?.items.find((i) => i.tipo === 'alquiler');
+  const cobrada = cuota ? db.pagos.some((p) => p.cuotaId === cuota.id) : false;
+  const [valor, setValor] = useState<string | null>(null);
+  const [guardado, setGuardado] = useState(false);
+  if (contrato.estado !== 'activo') return null;
+
+  const actual = alquiler?.monto ?? 0;
+  const texto = valor ?? String(actual);
+  const numero = Number(texto);
+  const valido = texto.trim() !== '' && Number.isFinite(numero) && numero > 0;
+  const cambio = valido && Math.abs(numero - actual) > 0.001;
+
+  let ayuda: string;
+  if (!cuota || !alquiler) ayuda = `Todavía no se emitió la cuota de ${formatearPeriodo(periodo, true)}.`;
+  else if (cobrada) ayuda = 'Esta cuota ya se cobró: lo cobrado es el alquiler. Se puede cambiar en la cuota del mes que viene.';
+  else if (alquiler.pactado && alquiler.montoOriginal !== undefined)
+    ayuda = `Cambiado a mano (el calculado era ${formatearMoneda(alquiler.montoOriginal, contrato.moneda)}). Las actualizaciones siguientes se calculan sobre este valor.`;
+  else ayuda = 'Es el alquiler de este mes. Si lo cambiás, las actualizaciones siguientes se calculan sobre el valor nuevo.';
+
+  return (
+    <Panel titulo="Cobranza" subtitulo={`Cuota de ${formatearPeriodo(periodo, true)}`} clase="no-imprimir">
+      <div className="fila" style={{ gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1 1 260px' }}>
+          <Campo etiqueta="Valor de la cuota actual (alquiler)" ayuda={guardado ? 'Guardado.' : ayuda}>
+            <input
+              className="entrada-num"
+              type="number"
+              min={0}
+              step="0.01"
+              disabled={!alquiler || cobrada}
+              value={alquiler ? texto : ''}
+              onChange={(e) => {
+                setValor(e.target.value);
+                setGuardado(false);
+              }}
+            />
+          </Campo>
+        </div>
+        <button
+          className="btn btn--primario"
+          disabled={!alquiler || cobrada || !cambio}
+          onClick={() => {
+            if (!cuota) return;
+            cambiar(cuota.id, numero);
+            setValor(null);
+            setGuardado(true);
+          }}
+        >
+          Guardar
+        </button>
+      </div>
+    </Panel>
   );
 }

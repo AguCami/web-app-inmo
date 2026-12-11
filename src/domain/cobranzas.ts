@@ -324,6 +324,25 @@ export function fijarAlquilerAlCobrar(cuota: Cuota, pagos: Pago[], monto: number
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
 }
 
+/**
+ * Cambia a mano el alquiler de una cuota que todavía no se cobró. Queda como
+ * valor pactado: rige desde ese mes y las actualizaciones siguientes se
+ * calculan sobre él. Si se vuelve a poner el valor calculado, deja de serlo.
+ */
+export function fijarAlquilerManual(cuota: Cuota, monto: number): Cuota {
+  const indice = cuota.items.findIndex((i) => i.tipo === 'alquiler');
+  if (indice === -1) return cuota;
+  const item = cuota.items[indice];
+  const valor = Math.max(0, redondear(monto));
+  if (valor === item.monto) return cuota;
+  const original = item.montoOriginal ?? item.monto;
+  const { pactado: _p, montoOriginal: _m, ...base } = item;
+  const nuevo: ItemCuota =
+    valor === original ? { ...base, monto: valor } : { ...base, monto: valor, pactado: true, montoOriginal: original };
+  const items = cuota.items.map((it, i) => (i === indice ? nuevo : it));
+  return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
+}
+
 /** Al borrar el cobro de una cuota, el alquiler vuelve al valor que tenía. */
 export function sinAlquilerFijado(cuota: Cuota, pagos: Pago[]): Cuota {
   if (pagos.some((p) => p.cuotaId === cuota.id)) return cuota;

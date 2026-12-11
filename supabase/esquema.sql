@@ -78,6 +78,8 @@ create table if not exists configuracion (
 );
 -- Para las bases creadas antes de que existiera la columna.
 alter table configuracion add column if not exists "ultimoRespaldo" date;
+-- El último número de recibo dado. Lo mueve solo reservar_recibo(), más abajo.
+alter table configuracion add column if not exists "ultimoRecibo" integer not null default 0;
 
 create table if not exists persona (
   organizacion_id uuid not null references organizacion (id) on delete cascade,
@@ -274,6 +276,31 @@ create index if not exists gasto_por_prop     on gasto (organizacion_id, "propie
 create index if not exists novedad_por_contrato on novedad (organizacion_id, "contratoId");
 create index if not exists adjunto_por_contrato on adjunto (organizacion_id, "contratoId");
 
+/* ──────────────── Lo que no se puede repetir, aunque haya dos usuarios ─── */
+
+-- Una cuota por contrato y mes, y un número de recibo por pago. La app ya lo
+-- cuida, pero con varias personas trabajando a la vez la que lo garantiza es
+-- la base.
+--
+-- Si la base ya tiene repetidos (de antes de este control), el índice no se
+-- puede crear: se avisa con un NOTICE y se sigue, para no trabar el resto del
+-- esquema. Hay que limpiar los repetidos y volver a correr el archivo; la
+-- consulta para encontrarlos está en el mismo aviso.
+do $$
+begin
+  if exists (select 1 from cuota group by organizacion_id, "contratoId", "periodo" having count(*) > 1) then
+    raise notice 'Hay cuotas repetidas para un mismo contrato y mes: no se crea cuota_unica. Buscalas con: select "contratoId", "periodo", count(*) from cuota group by 1, 2 having count(*) > 1;';
+  else
+    create unique index if not exists cuota_unica on cuota (organizacion_id, "contratoId", "periodo");
+  end if;
+
+  if exists (select 1 from pago where "recibo" is not null group by organizacion_id, "recibo" having count(*) > 1) then
+    raise notice 'Hay números de recibo repetidos: no se crea recibo_unico. Buscalos con: select "recibo", count(*) from pago group by 1 having count(*) > 1;';
+  else
+    create unique index if not exists recibo_unico on pago (organizacion_id, "recibo") where "recibo" is not null;
+  end if;
+end $$;
+
 /* ──────────────────────────── Seguridad por fila ──────────────────────── */
 
 -- Una sola regla para todas: se ve y se toca lo de las organizaciones a las
@@ -349,6 +376,47 @@ begin
            and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones() o));
 end $$;
 
+/* ───────────────────────────── Números de recibo ──────────────────────── */
+
+-- Da el próximo número de recibo de una inmobiliaria y lo deja anotado.
+--
+-- El insert ... on conflict do update bloquea la fila de configuración: si
+-- dos personas cobran en el mismo segundo, la segunda espera a la primera y
+-- recibe el número siguiente. El contador nunca baja, así que el número de un
+-- pago borrado no se vuelve a dar. Arranca del recibo más alto que ya exista,
+-- para empalmar con lo cargado antes de que existiera el contador.
+--
+-- Es security invoker: corre con los permisos de quien la llama, así que las
+-- políticas por fila siguen mandando. La comprobación de membresía es para
+-- dar un error claro en vez de un «no hay fila».
+create or replace function reservar_recibo(org uuid)
+returns integer
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  mayor   integer;
+  numero  integer;
+begin
+  if org is null or org not in (select mis_organizaciones()) then
+    raise exception 'No pertenecés a esa inmobiliaria' using errcode = '42501';
+  end if;
+
+  select coalesce(max(nullif(regexp_replace("recibo", '\D', '', 'g'), '')::integer), 0)
+    into mayor
+    from pago
+   where organizacion_id = org;
+
+  insert into configuracion (organizacion_id, "ultimoRecibo")
+  values (org, mayor + 1)
+  on conflict (organizacion_id) do update
+    set "ultimoRecibo" = greatest(configuracion."ultimoRecibo", mayor) + 1
+  returning "ultimoRecibo" into numero;
+
+  return numero;
+end $$;
+
 /* ─────────────────────────────── Permisos ──────────────────────────────── */
 
 -- Se dan acá, a mano, y no se depende de que el proyecto tenga tildado
@@ -363,6 +431,8 @@ grant select, insert, update, delete on
 -- organizacion y miembro se leen, pero se escriben solo desde el SQL Editor.
 grant select on organizacion, miembro to authenticated;
 grant execute on function mis_organizaciones() to authenticated;
+grant execute on function reservar_recibo(uuid) to authenticated;
 
 revoke all on all tables in schema public from anon;
 revoke execute on function mis_organizaciones() from anon, public;
+revoke execute on function reservar_recibo(uuid) from anon, public;

@@ -353,5 +353,18 @@ ok('al completarlos se suman al total', completa.total === 792345.5, String(comp
 ok('y dejan de estar pendientes', cobranzas.itemsACompletar(completa).length === 0);
 ok('el alquiler no se toca', completa.items[0].monto === 780000 && !completa.items[0].aCompletar);
 
+/* ── Números de recibo: nunca se repiten ── */
+const pagosRec = [{ id: 'a', fecha: '2026-10-01', recibo: 'REC-00004' }, { id: 'b', fecha: '2026-10-02', recibo: 'REC-00007' }];
+ok('el recibo sigue al más alto que hay', cobranzas.siguienteNumeroRecibo(pagosRec) === 8);
+ok('si se borró el último pago, su número no se reusa',
+  cobranzas.siguienteNumeroRecibo(pagosRec.slice(0, 1), 7) === 8);
+ok('se escribe con el prefijo y cinco cifras', cobranzas.formatearRecibo(8) === 'REC-00008');
+const numerados = cobranzas.numerarRecibos([{ id: 'c', fecha: '2026-10-03' }], 12);
+ok('los pagos sin número arrancan después del último dado', numerados[0].recibo === 'REC-00013');
+
+/* ── Una cuota por contrato y mes, aunque dos personas emitan a la vez ── */
+ok('la cuota tiene un id fijo por contrato y mes',
+  cobranzas.idDeCuota('con_1', '2026-11') === 'cuo_con_1_2026-11');
+
 console.log(fallos === 0 ? '\nTodo en orden.' : `\n${fallos} fallaron.`);
 process.exit(fallos ? 1 : 0);

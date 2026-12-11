@@ -316,6 +316,11 @@ export interface Configuracion {
   diasAvisoVencimiento: number;
   /** Cuándo se bajó la última copia de seguridad. */
   ultimoRespaldo?: ISODate;
+  /**
+   * El número del último recibo dado. Nunca baja: si se borra un pago, su
+   * número no se vuelve a usar. Con servidor lo lleva la base (reservar_recibo).
+   */
+  ultimoRecibo?: number;
 }
 
 /* ───────────────────────── Estado completo ────────────────────────── */

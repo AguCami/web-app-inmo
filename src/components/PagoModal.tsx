@@ -63,6 +63,7 @@ export function PagoModal({
   const [medio, setMedio] = useState<MedioPago>('transferencia');
   const [comprobante, setComprobante] = useState('');
   const [emitiendo, setEmitiendo] = useState(false);
+  const [errorCobro, setErrorCobro] = useState('');
   const [saltearOrden, setSaltearOrden] = useState(false);
 
   // Cobrar un período dejando otro anterior impago hace presumir que el
@@ -90,24 +91,34 @@ export function PagoModal({
             disabled={montoNum <= 0 || emitiendo || frenado || faltanServicios}
             onClick={async () => {
               setEmitiendo(true);
+              setErrorCobro('');
+              // Primero el número de recibo: si no se consigue (sin conexión),
+              // no se toca nada y se puede volver a intentar.
+              let pago;
+              try {
+                pago = await registrar({
+                  cuotaId: cuota.id,
+                  fecha,
+                  monto: montoNum,
+                  moneda: cuota.moneda,
+                  medio,
+                  comprobante: comprobante || undefined,
+                  punitorios: punitoriosNum || undefined,
+                  periodosAdeudados: atrasadas.length
+                    ? atrasadas.map((c) => c.periodo)
+                    : undefined,
+                });
+              } catch (e) {
+                setErrorCobro(e instanceof Error ? e.message : String(e));
+                setEmitiendo(false);
+                return;
+              }
               if (aCompletar.length) {
                 completarCuota(
                   cuotaConServicios,
                   new Map(aCompletar.map(({ indice }) => [indice, Number(servicios[indice]) || 0])),
                 );
               }
-              const pago = registrar({
-                cuotaId: cuota.id,
-                fecha,
-                monto: montoNum,
-                moneda: cuota.moneda,
-                medio,
-                comprobante: comprobante || undefined,
-                punitorios: punitoriosNum || undefined,
-                periodosAdeudados: atrasadas.length
-                  ? atrasadas.map((c) => c.periodo)
-                  : undefined,
-              });
               // El cobro ya quedó guardado; el recibo se arma sobre la base
               // recién mutada, así sale con este pago adentro.
               await emitirRecibo(useApp.getState().db, pago);
@@ -119,6 +130,11 @@ export function PagoModal({
         </>
       }
     >
+      {errorCobro && (
+        <Nota tono="critico" titulo="No se registró el cobro">
+          <span>{errorCobro}</span>
+        </Nota>
+      )}
       {atrasadas.length > 0 && (
         <Nota tono="critico" titulo={`Antes debe ${plural(atrasadas.length, 'período', 'períodos')}`}>
           <span>

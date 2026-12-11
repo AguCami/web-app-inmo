@@ -92,5 +92,11 @@ const c8 = calcularCambios(vacia(), a);
 ok('una base nueva se sube entera',
   c8.guardar.persona?.length === 2 && c8.guardar.cuota?.length === 2 && c8.guardar.indice?.length === 2);
 
+// 9. Altas y ediciones van separadas: un alta no pisa una fila que otra
+//    persona haya creado con el mismo id (la cuota del mismo contrato y mes).
+ok('un alta queda anotada como nueva', c2.nuevas.persona?.length === 1 && c2.nuevas.persona[0] === 'per_3');
+ok('una modificación no es nueva', !c3.nuevas.cuota);
+ok('al subir una base entera todo es nuevo', c8.nuevas.cuota?.length === 2);
+
 console.log(fallos === 0 ? '\nTodo en orden.' : `\n${fallos} fallaron.`);
 process.exit(fallos ? 1 : 0);

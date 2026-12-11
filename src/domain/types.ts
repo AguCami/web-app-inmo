@@ -210,6 +210,18 @@ export interface ItemLiquidacion {
    * permite rendir después el resto de una cuota cobrada en partes.
    */
   proporcion?: number;
+  /**
+   * De qué se compone un alquiler cobrado: el alquiler y cada servicio (luz,
+   * agua, expensas…) por separado, para que el propietario los vea
+   * desglosados. Suma lo mismo que `monto`.
+   */
+  desglose?: DesgloseLiquidacion[];
+}
+
+export interface DesgloseLiquidacion {
+  descripcion: string;
+  tipo: ItemCuota['tipo'];
+  monto: number;
 }
 
 export interface Liquidacion {

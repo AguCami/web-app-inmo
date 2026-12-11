@@ -1,6 +1,7 @@
 import type {
   Contrato,
   Cuota,
+  DesgloseLiquidacion,
   Gasto,
   ID,
   ItemLiquidacion,
@@ -63,6 +64,27 @@ export function fraccionCobradaPorPropietario(cuotaId: ID, pagos: Pago[]): numbe
   const total = sumar(deLaCuota, (p) => p.monto);
   if (total <= 0) return 0;
   return sumar(deLaCuota.filter((p) => p.medio !== 'efectivo'), (p) => p.monto) / total;
+}
+
+/**
+ * El alquiler y cada servicio de la cuota por separado, en la proporción que
+ * se liquida. El redondeo se ajusta en el renglón más grande para que la
+ * suma dé exactamente lo liquidado.
+ */
+export function desglosar(cuota: Cuota, proporcion: number, total: number): DesgloseLiquidacion[] {
+  const renglones = cuota.items
+    .filter((i) => i.monto !== 0)
+    .map((i) => ({
+      descripcion: i.descripcion,
+      tipo: i.tipo,
+      monto: redondear(i.monto * proporcion),
+    }));
+  const diferencia = redondear(total - sumar(renglones, (r) => r.monto));
+  if (diferencia !== 0 && renglones.length > 0) {
+    const mayor = renglones.reduce((a, b) => (Math.abs(b.monto) > Math.abs(a.monto) ? b : a));
+    mayor.monto = redondear(mayor.monto + diferencia);
+  }
+  return renglones;
 }
 
 /** Sentido del neto: positivo se le transfiere al dueño, negativo se le cobra. */
@@ -134,12 +156,14 @@ export function armarLiquidacion(
       `${propiedad?.codigo ?? 'Propiedad'} · alquiler ${formatearPeriodo(cuota.periodo, true)}` +
       (parcial ? ` (${Math.round(proporcion * 100)} % cobrado)` : '');
 
+    const montoCobrado = redondear(baseAlquiler + baseOtros);
     items.push({
       descripcion: etiqueta,
       tipo: 'alquiler_cobrado',
-      monto: redondear(baseAlquiler + baseOtros),
+      monto: montoCobrado,
       referenciaId: cuota.id,
       proporcion,
+      ...(baseOtros !== 0 ? { desglose: desglosar(cuota, proporcion, montoCobrado) } : {}),
     });
 
     // Lo que el inquilino le transfirió al dueño ya está en manos del dueño:

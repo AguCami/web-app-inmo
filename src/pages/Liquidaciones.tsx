@@ -261,6 +261,16 @@ function DetalleLiquidacion({
               <span className="mini tenue" style={{ display: 'block' }}>
                 {ETIQUETA_ITEM_LIQUIDACION[i.tipo]}
               </span>
+              {i.desglose?.map((parte, k) => (
+                <span
+                  key={k}
+                  className="mini tenue fila"
+                  style={{ justifyContent: 'space-between', gap: 10, paddingLeft: 12 }}
+                >
+                  <span>{parte.descripcion}</span>
+                  <span className="num">{formatearMoneda(parte.monto, liquidacion.moneda)}</span>
+                </span>
+              ))}
             </span>
             <strong className={`num ${i.monto < 0 ? 'neg' : ''}`} style={{ fontSize: 14 }}>
               {formatearMoneda(i.monto, liquidacion.moneda)}

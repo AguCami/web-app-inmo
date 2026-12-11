@@ -28,6 +28,15 @@ export interface DatosLiquidacion {
 const totalDe = (items: ItemLiquidacion[], tipo: ItemLiquidacion['tipo']) =>
   redondear(sumar(items.filter((i) => i.tipo === tipo), (i) => i.monto));
 
+/** Lo que de lo cobrado no es alquiler: servicios, expensas y otros. */
+const serviciosCobrados = (items: ItemLiquidacion[]) =>
+  redondear(
+    sumar(
+      items.filter((i) => i.tipo === 'alquiler_cobrado'),
+      (i) => sumar((i.desglose ?? []).filter((p) => p.tipo !== 'alquiler'), (p) => p.monto),
+    ),
+  );
+
 export function construirLiquidacion(d: DatosLiquidacion): Uint8Array {
   const doc = new Documento();
   const { liquidacion: liq } = d;
@@ -72,14 +81,17 @@ export function construirLiquidacion(d: DatosLiquidacion): Uint8Array {
   };
   encabezadoDetalle();
 
+  const lugarPara = (alto: number) => {
+    if (y + alto <= PIE) return;
+    doc.nuevaPagina();
+    y = MARGEN + 10;
+    doc.texto(`${liq.numero} — continuación`, MARGEN, y, { tam: 8, color: TENUE });
+    y += 22;
+    encabezadoDetalle();
+  };
+
   for (const item of liq.items) {
-    if (y + 18 > PIE) {
-      doc.nuevaPagina();
-      y = MARGEN + 10;
-      doc.texto(`${liq.numero} — continuación`, MARGEN, y, { tam: 8, color: TENUE });
-      y += 22;
-      encabezadoDetalle();
-    }
+    lugarPara(18);
     const resta = item.monto < 0;
     doc.texto(recortar(item.descripcion, 360, 10), MARGEN + (resta ? 12 : 0), y, {
       tam: 10, color: resta ? TENUE : TINTA,
@@ -88,6 +100,17 @@ export function construirLiquidacion(d: DatosLiquidacion): Uint8Array {
       tam: 10, color: resta ? NEGATIVO : TINTA, alinear: 'der',
     });
     y += 17;
+
+    // El alquiler y cada servicio (luz, agua, expensas…) por separado.
+    for (const parte of item.desglose ?? []) {
+      lugarPara(14);
+      doc.texto(recortar(parte.descripcion, 300, 9), MARGEN + 16, y - 3, { tam: 9, color: TENUE });
+      doc.texto(formatearMoneda(parte.monto, moneda), DERECHA - 90, y - 3, {
+        tam: 9, color: TENUE, alinear: 'der',
+      });
+      y += 13;
+    }
+    if (item.desglose?.length) y += 4;
   }
 
   /* ── Los subtotales y el neto ── */
@@ -101,8 +124,14 @@ export function construirLiquidacion(d: DatosLiquidacion): Uint8Array {
   // Lo que le corresponde al dueño es siempre lo mismo, cobre quien cobre:
   // alquiler y extras cobrados, menos honorarios y gastos. Aparte, cómo se
   // salda: si el inquilino le transfirió a él, eso ya lo tiene.
+  const servicios = serviciosCobrados(liq.items);
   const resumen: [string, number][] = [
-    ['Alquiler y extras cobrados en el período', cobrado],
+    ...((servicios !== 0
+      ? [
+          ['Alquileres cobrados en el período', redondear(cobrado - servicios)],
+          ['Servicios y extras cobrados (luz, agua, etc.)', servicios],
+        ]
+      : [['Alquileres cobrados en el período', cobrado]]) as [string, number][]),
     ['Honorarios de administración', honorarios],
     ['Gastos reintegrados', gastos],
     ['Ajustes', ajustes],
@@ -225,6 +254,32 @@ export function construirReciboLiquidacion(d: DatosLiquidacion): Uint8Array {
   for (const renglon of envolver(concepto, DERECHA - MARGEN, 10.5)) {
     doc.texto(renglon, MARGEN, y, { tam: 10.5, color: TINTA });
     y += 14;
+  }
+
+  // Si se cobraron servicios junto con el alquiler, van desglosados.
+  const conDesglose = liq.items.filter((i) => i.tipo === 'alquiler_cobrado' && i.desglose?.length);
+  if (conDesglose.length > 0) {
+    y += 14;
+    doc.texto('DETALLE DE LO COBRADO', MARGEN, y, { tam: 7.5, color: TENUE });
+    y += 8;
+    doc.linea(MARGEN, y, DERECHA, y, RAYA);
+    y += 14;
+    for (const item of conDesglose) {
+      const alto = 17 + item.desglose!.length * 13;
+      if (y + alto > PIE) {
+        doc.nuevaPagina();
+        y = MARGEN + 10;
+      }
+      doc.texto(recortar(item.descripcion, 360, 10), MARGEN, y, { tam: 10, color: TINTA });
+      doc.texto(formatearMoneda(item.monto, moneda), DERECHA, y, { tam: 10, color: TINTA, alinear: 'der' });
+      y += 15;
+      for (const parte of item.desglose!) {
+        doc.texto(recortar(parte.descripcion, 300, 9), MARGEN + 16, y, { tam: 9, color: TENUE });
+        doc.texto(formatearMoneda(parte.monto, moneda), DERECHA - 90, y, { tam: 9, color: TENUE, alinear: 'der' });
+        y += 13;
+      }
+      y += 4;
+    }
   }
 
   const yFirma = Math.max(y + 90, 420);

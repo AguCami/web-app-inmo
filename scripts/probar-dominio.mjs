@@ -317,6 +317,23 @@ const porTransf = liqs.armarLiquidacion('d1', '2026-10', ctxLiq('transferencia')
 ok('por transferencia al dueño queda a cobrarle los honorarios', porTransf.neto === -10000, String(porTransf.neto));
 ok('y dice que lo cobró él', porTransf.items.some((i) => i.tipo === 'cobrado_propietario' && i.monto === -100000));
 
+/* ── Los servicios van desglosados en la liquidación ── */
+const ctxServ = ctxLiq('efectivo');
+ctxServ.cuotas[0].items.push(
+  { descripcion: 'Luz', monto: 15000, tipo: 'servicio' },
+  { descripcion: 'Agua', monto: 5000, tipo: 'servicio' },
+);
+ctxServ.cuotas[0].total = 120000;
+ctxServ.pagos[0].monto = 120000;
+const conServ = liqs.armarLiquidacion('d1', '2026-10', ctxServ, 'L4');
+const cobradoServ = conServ.items.find((i) => i.tipo === 'alquiler_cobrado');
+ok('la luz y el agua figuran por separado',
+  cobradoServ.desglose?.map((p) => `${p.descripcion}:${p.monto}`).join(',') === 'Alquiler:100000,Luz:15000,Agua:5000',
+  JSON.stringify(cobradoServ.desglose));
+ok('el desglose suma lo cobrado', cobradoServ.desglose.reduce((a, p) => a + p.monto, 0) === cobradoServ.monto);
+ok('los honorarios siguen siendo solo sobre el alquiler', conServ.neto === 110000, String(conServ.neto));
+ok('sin servicios no hay desglose', enEfectivo.items[0].desglose === undefined);
+
 /* ── Lo saldado al empezar no se vuelve a liquidar ── */
 const ctxPrevio = ctxLiq('efectivo');
 ctxPrevio.pagos = cobranzas.pagosDeSaldoPrevio(ctxPrevio.cuotas, [], '2026-10');

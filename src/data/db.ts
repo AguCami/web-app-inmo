@@ -57,7 +57,7 @@ function migrarNombre(db: BaseDatos): BaseDatos {
  * de que existieran, los de la demo y los que vienen en un respaldo viejo.
  */
 export function conRecibos(db: BaseDatos): BaseDatos {
-  const pagos = numerarRecibos(db.pagos);
+  const pagos = numerarRecibos(db.pagos, db.configuracion?.ultimoRecibo);
   return pagos === db.pagos ? db : { ...db, pagos };
 }
 

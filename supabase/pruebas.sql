@@ -56,6 +56,48 @@ insert into adjunto (organizacion_id, id, "contratoId", "novedadId", "nombre", "
 
 select afirmar('Ana ve su cartera', (select count(*) from contrato) = 1);
 
+/* ── Cuotas y recibos que no se pueden repetir ── */
+set request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111"}';
+do $$ begin
+  begin
+    insert into cuota (organizacion_id, id, "contratoId", "periodo", "vencimiento", "total")
+      values ('aaaaaaaa-0000-0000-0000-000000000001', 'cuo_dup', 'con_1', '2026-10', '2026-10-10', 500000);
+    raise exception '✗ se pudo cargar dos veces la cuota de octubre del mismo contrato';
+  exception when unique_violation then
+    raise notice '✓ no hay dos cuotas del mismo contrato y mes';
+  end;
+end $$;
+
+-- Ya existe REC-00001: el contador empalma con eso.
+select afirmar('el primer recibo reservado sigue al más alto que había',
+  reservar_recibo('aaaaaaaa-0000-0000-0000-000000000001') = 2);
+select afirmar('y el siguiente no repite',
+  reservar_recibo('aaaaaaaa-0000-0000-0000-000000000001') = 3);
+
+do $$ begin
+  begin
+    insert into pago (organizacion_id, id, "cuotaId", "fecha", "monto", "recibo")
+      values ('aaaaaaaa-0000-0000-0000-000000000001', 'pag_dup', 'cuo_1', '2026-10-09', 1, 'REC-00001');
+    raise exception '✗ se pudo dar dos veces el mismo número de recibo';
+  exception when unique_violation then
+    raise notice '✓ no hay dos pagos con el mismo número de recibo';
+  end;
+end $$;
+
+set request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222"}';
+do $$ begin
+  begin
+    perform reservar_recibo('aaaaaaaa-0000-0000-0000-000000000001');
+    raise exception '✗ Beto pudo pedir un recibo de la inmobiliaria de Ana';
+  exception when insufficient_privilege then
+    raise notice '✓ no se pueden pedir números de recibo de otra inmobiliaria';
+  end;
+end $$;
+select afirmar('el contador de Beto es aparte',
+  reservar_recibo('bbbbbbbb-0000-0000-0000-000000000002') = 1);
+set request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111"}';
+
+
 /* ── Aislamiento: Beto no ve nada de Ana ── */
 set request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222"}';
 select afirmar('Beto no ve las personas de Ana',    (select count(*) from persona) = 0);

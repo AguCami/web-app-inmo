@@ -18,6 +18,10 @@ import {
   sumar,
 } from './util';
 
+export function idDeCuota(contratoId: string, periodo: Periodo): string {
+  return `cuo_${contratoId}_${periodo}`;
+}
+
 /** Arma (sin persistir) la cuota de un contrato para un período. */
 export function armarCuota(c: Contrato, periodo: Periodo, indices: ValorIndice[]): Cuota {
   const alquiler = montoVigente(c, periodo, indices);
@@ -35,7 +39,9 @@ export function armarCuota(c: Contrato, periodo: Periodo, indices: ValorIndice[]
   }
 
   return {
-    id: nuevoId('cuo'),
+    // Un id por contrato y mes, no al azar: si dos personas emiten el mismo
+    // mes a la vez, escriben la misma fila en vez de duplicar la cuota.
+    id: idDeCuota(c.id, periodo),
     contratoId: c.id,
     periodo,
     vencimiento: fechaDeVencimiento(periodo, c.diaVencimiento),
@@ -76,14 +82,27 @@ export function pagosDeCuota(pagos: Pago[], cuotaId: string): Pago[] {
 
 const PREFIJO_RECIBO = 'REC-';
 
-/** El que sigue al más alto que haya, así nunca se repite un número. */
-export function siguienteNumeroRecibo(pagos: Pago[]): string {
+export function formatearRecibo(n: number): string {
+  return `${PREFIJO_RECIBO}${String(n).padStart(5, '0')}`;
+}
+
+/** El número más alto entre los recibos que hay. */
+export function mayorRecibo(pagos: Pago[]): number {
   let mayor = 0;
   for (const p of pagos) {
     const n = Number(p.recibo?.replace(PREFIJO_RECIBO, ''));
     if (Number.isFinite(n) && n > mayor) mayor = n;
   }
-  return `${PREFIJO_RECIBO}${String(mayor + 1).padStart(5, '0')}`;
+  return mayor;
+}
+
+/**
+ * El que sigue al más alto que se haya dado. `ultimoDado` es el tope guardado
+ * en la configuración: cuenta también los recibos de pagos que después se
+ * borraron, así un número no se repite nunca.
+ */
+export function siguienteNumeroRecibo(pagos: Pago[], ultimoDado = 0): number {
+  return Math.max(mayorRecibo(pagos), ultimoDado) + 1;
 }
 
 /**
@@ -91,13 +110,13 @@ export function siguienteNumeroRecibo(pagos: Pago[]): string {
  * Devuelve el mismo arreglo si no había nada que numerar, así quien llama
  * puede comparar por identidad y evitarse una escritura.
  *
- * Arranca después del número más alto que ya exista: si una parte de los
- * pagos venía numerada, los nuevos no pueden pisarlos.
+ * Arranca después del número más alto que ya se haya dado: si una parte de
+ * los pagos venía numerada, los nuevos no pueden pisarlos.
  */
-export function numerarRecibos(pagos: Pago[]): Pago[] {
+export function numerarRecibos(pagos: Pago[], ultimoDado = 0): Pago[] {
   if (pagos.every((p) => p.recibo)) return pagos;
 
-  let n = Math.max(0, ...pagos.map((p) => Number(p.recibo?.replace(PREFIJO_RECIBO, '')) || 0));
+  let n = Math.max(mayorRecibo(pagos), ultimoDado);
   const numeros = new Map<string, string>();
 
   const orden = [...pagos].sort(
@@ -106,7 +125,7 @@ export function numerarRecibos(pagos: Pago[]): Pago[] {
   for (const pago of orden) {
     if (pago.recibo) continue;
     n += 1;
-    numeros.set(pago.id, `${PREFIJO_RECIBO}${String(n).padStart(5, '0')}`);
+    numeros.set(pago.id, formatearRecibo(n));
   }
 
   return pagos.map((p) => (p.recibo ? p : { ...p, recibo: numeros.get(p.id) }));

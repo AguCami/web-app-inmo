@@ -14,13 +14,13 @@ import type {
   Propiedad,
   ValorIndice,
 } from '../domain/types';
-import { completarItems, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
+import { completarItems, formatearRecibo, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
 import { armarLiquidacion } from '../domain/liquidaciones';
 import { sanear, type ColeccionBorrable } from '../domain/integridad';
 import { hoy, nuevoId, periodoActual } from '../domain/util';
 import { borrarArchivos, guardarArchivo, MAXIMO_POR_ARCHIVO, usarServidorParaArchivos } from './archivos';
 import { cargarBase, conRecibos, guardarBase } from './db';
-import { aplicarCambios, calcularCambios, cargarDesdeServidor } from './remoto';
+import { aplicarCambios, calcularCambios, cargarDesdeServidor, reservarRecibo } from './remoto';
 import { HAY_SERVIDOR, ingresar, salir, sesionActual, type Sesion } from './servidor';
 import { Sincronizador, type EstadoSincronizacion } from './sincronizador';
 import { baseVacia, crearBaseDemo } from './seed';
@@ -100,7 +100,7 @@ interface EstadoApp {
   /** Da por pagadas todas las cuotas hasta ese mes (sin recibo ni liquidación). Devuelve cuántas. */
   saldarHasta: (periodo: Periodo) => number;
   /** Devuelve el pago ya creado, con su número de recibo, para poder emitirlo. */
-  registrarPago: (pago: Omit<Pago, 'id' | 'recibo'>) => Pago;
+  registrarPago: (pago: Omit<Pago, 'id' | 'recibo'>) => Promise<Pago>;
   eliminarPago: (pagoId: ID) => void;
 
   generarLiquidaciones: (periodo: Periodo) => number;
@@ -214,11 +214,19 @@ export const useApp = create<EstadoApp>((set, get) => {
 
 
     reemplazarBase: (db) => mutar(() => db),
-    cargarDemo: () => mutar(() => conRecibos(crearBaseDemo())),
+    // Con servidor, estas dos borrarían la cartera de toda la oficina: la
+    // pantalla ya no las ofrece, y acá se frenan por las dudas.
+    cargarDemo: () => {
+      if (HAY_SERVIDOR) return;
+      mutar(() => conRecibos(crearBaseDemo()));
+    },
 
     registrarRespaldo: () =>
       mutar((db) => ({ ...db, configuracion: { ...db.configuracion, ultimoRespaldo: hoy() } })),
-    vaciar: () => mutar(() => baseVacia()),
+    vaciar: () => {
+      if (HAY_SERVIDOR) return;
+      mutar(() => baseVacia());
+    },
 
     actualizarConfiguracion: (cambios) =>
       mutar((db) => ({ ...db, configuracion: { ...db.configuracion, ...cambios } })),
@@ -399,13 +407,22 @@ export const useApp = create<EstadoApp>((set, get) => {
         cuotas: db.cuotas.map((c) => (c.id === cuota.id ? completarItems(cuota, montos) : c)),
       })),
 
-    registrarPago: (pago) => {
-      const nuevo: Pago = {
-        ...pago,
-        id: nuevoId('pa'),
-        recibo: siguienteNumeroRecibo(get().db.pagos),
-      };
-      mutar((db) => ({ ...db, pagos: [...db.pagos, nuevo] }));
+    registrarPago: async (pago) => {
+      const { sesion } = get();
+      // Con servidor, el número lo da la base, para que dos personas cobrando
+      // a la vez no den el mismo. Sin servidor (o con un esquema viejo), sale
+      // de acá, sin bajar nunca del último que se dio.
+      const delServidor = sincronizador && sesion ? await reservarRecibo(sesion.organizacionId) : null;
+      const numero = Math.max(
+        delServidor ?? 0,
+        siguienteNumeroRecibo(get().db.pagos, get().db.configuracion.ultimoRecibo),
+      );
+      const nuevo: Pago = { ...pago, id: nuevoId('pa'), recibo: formatearRecibo(numero) };
+      mutar((d) => ({
+        ...d,
+        pagos: [...d.pagos, nuevo],
+        configuracion: { ...d.configuracion, ultimoRecibo: Math.max(d.configuracion.ultimoRecibo ?? 0, numero) },
+      }));
       return nuevo;
     },
 

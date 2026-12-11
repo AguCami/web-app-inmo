@@ -76,6 +76,12 @@ export async function cargarDesdeServidor(): Promise<BaseDatos> {
 export interface Cambios {
   guardar: Record<string, unknown[]>;
   borrar: Record<string, string[]>;
+  /**
+   * De lo que hay en `guardar`, los ids de las filas que esta sesión no
+   * conocía. Si en el servidor ya existen es que otra persona las creó
+   * mientras tanto: se dejan como están en vez de pisarlas.
+   */
+  nuevas: Record<string, string[]>;
 }
 
 function igualesEnContenido(a: unknown, b: unknown): boolean {
@@ -89,19 +95,22 @@ function igualesEnContenido(a: unknown, b: unknown): boolean {
  * sin servidor.
  */
 export function calcularCambios(antes: BaseDatos, despues: BaseDatos): Cambios {
-  const cambios: Cambios = { guardar: {}, borrar: {} };
+  const cambios: Cambios = { guardar: {}, borrar: {}, nuevas: {} };
 
   for (const [coleccion, tabla] of TABLAS) {
     const previas = antes[coleccion as Coleccion] as unknown as ConId[];
-    const nuevas = despues[coleccion as Coleccion] as unknown as ConId[];
+    const actuales = despues[coleccion as Coleccion] as unknown as ConId[];
 
     const porIdAntes = new Map(previas.map((x) => [x.id, x]));
-    const idsDespues = new Set(nuevas.map((x) => x.id));
+    const idsDespues = new Set(actuales.map((x) => x.id));
 
-    const guardar = nuevas.filter((x) => !igualesEnContenido(porIdAntes.get(x.id), x));
+    const guardar = actuales.filter((x) => !igualesEnContenido(porIdAntes.get(x.id), x));
     const borrar = previas.filter((x) => !idsDespues.has(x.id)).map((x) => x.id);
 
+    const nuevas = guardar.filter((x) => !porIdAntes.has(x.id)).map((x) => x.id);
+
     if (guardar.length) cambios.guardar[tabla] = guardar;
+    if (nuevas.length) cambios.nuevas[tabla] = nuevas;
     if (borrar.length) cambios.borrar[tabla] = borrar;
   }
 
@@ -148,10 +157,24 @@ export async function aplicarCambios(cambios: Cambios, organizacionId: string): 
   for (const [, tabla] of TABLAS) {
     const filas = cambios.guardar[tabla];
     if (!filas?.length) continue;
-    const { error } = await sb
-      .from(tabla)
-      .upsert(conOrg(filas), { onConflict: 'organizacion_id,id' });
-    if (error) throw new Error(`Guardando en ${tabla}: ${error.message}`);
+    const ids = new Set(cambios.nuevas?.[tabla] ?? []);
+    const altas = filas.filter((f) => ids.has((f as ConId).id));
+    const ediciones = filas.filter((f) => !ids.has((f as ConId).id));
+
+    // Las altas no pisan: si la fila ya está (la creó otra persona con el
+    // mismo id, como una cuota del mismo contrato y mes), queda la que estaba.
+    if (altas.length) {
+      const { error } = await sb
+        .from(tabla)
+        .upsert(conOrg(altas), { onConflict: 'organizacion_id,id', ignoreDuplicates: true });
+      if (error) throw new Error(`Guardando en ${tabla}: ${error.message}`);
+    }
+    if (ediciones.length) {
+      const { error } = await sb
+        .from(tabla)
+        .upsert(conOrg(ediciones), { onConflict: 'organizacion_id,id' });
+      if (error) throw new Error(`Guardando en ${tabla}: ${error.message}`);
+    }
   }
   if (cambios.guardar.indice?.length) {
     const { error } = await sb
@@ -160,8 +183,36 @@ export async function aplicarCambios(cambios: Cambios, organizacionId: string): 
     if (error) throw new Error(`Guardando índices: ${error.message}`);
   }
   if (cambios.guardar.configuracion?.length) {
-    await guardarConfiguracion(sb, conOrg(cambios.guardar.configuracion));
+    // El contador de recibos lo lleva la base (reservar_recibo). Si viajara
+    // desde acá, una sesión con el número viejo lo haría retroceder.
+    const sinContador = cambios.guardar.configuracion.map((f) => {
+      const { ultimoRecibo: _, ...resto } = f as Configuracion;
+      return resto;
+    });
+    await guardarConfiguracion(sb, conOrg(sinContador));
   }
+}
+
+/**
+ * Pide a la base el próximo número de recibo. Lo da una función de Postgres
+ * que incrementa un contador con la fila bloqueada: dos personas cobrando al
+ * mismo tiempo reciben números distintos, y un número dado no se repite
+ * aunque se borre el pago.
+ *
+ * Devuelve null si la base todavía no tiene la función (falta correr de
+ * nuevo supabase/esquema.sql): quien llama numera como antes.
+ */
+export async function reservarRecibo(organizacionId: string): Promise<number | null> {
+  const sb = await obtenerCliente();
+  const { data, error } = await sb.rpc('reservar_recibo', { org: organizacionId });
+  if (error) {
+    if (/could not find the function|PGRST202/i.test(`${error.code} ${error.message}`)) {
+      console.warn('La base no tiene reservar_recibo: corré de nuevo supabase/esquema.sql.');
+      return null;
+    }
+    throw new Error(`No se pudo pedir el número de recibo: ${error.message}`);
+  }
+  return Number(data);
 }
 
 /**

@@ -13,7 +13,8 @@ import {
 } from '../data/almacenamiento';
 import { ETIQUETA_INDICE, INDICES_CON_SERIE } from '../domain/contratos';
 import type { IndiceConSerie } from '../domain/contratos';
-import type { ValorIndice } from '../domain/types';
+import type { BaseDatos, ValorIndice } from '../domain/types';
+import { calcularCambios } from '../data/remoto';
 import { formatearFecha, formatearMoneda, formatearPeriodo, formatearPeriodoLargo, periodoActual, plural, redondear, sumarPeriodos } from '../domain/util';
 
 type Vista = 'datos' | 'indices' | 'respaldo';
@@ -47,6 +48,8 @@ export default function Ajustes() {
   const [indiceVisible, setIndiceVisible] = useState<IndiceConSerie>('IPC_CBA');
   const [aviso, setAviso] = useState<{ tono: 'ok' | 'critico'; texto: string } | null>(null);
   const [confirmando, setConfirmando] = useState<'demo' | 'vaciar' | null>(null);
+  // La copia leída del archivo, esperando que se confirme antes de pisar nada.
+  const [aRestaurar, setARestaurar] = useState<BaseDatos | null>(null);
   const archivoRef = useRef<HTMLInputElement>(null);
 
   const c = db.configuracion;
@@ -304,8 +307,7 @@ export default function Ajustes() {
                     const archivo = e.target.files?.[0];
                     if (!archivo) return;
                     try {
-                      reemplazar(await importarJSON(archivo));
-                      setAviso({ tono: 'ok', texto: 'Listo, se restauró la copia.' });
+                      setARestaurar(await importarJSON(archivo));
                     } catch (error) {
                       // Con servidor, el archivo puede estar bien y fallar la subida de un
                       // adjunto: eso no es «no pudimos leerlo», y decirlo confundiría.
@@ -407,18 +409,41 @@ export default function Ajustes() {
                 ))}
               </div>
 
-              <div className="fila" style={{ marginTop: 18 }}>
-                <button className="btn" onClick={() => setConfirmando('demo')}>
-                  Volver al ejemplo
-                </button>
-                <button className="btn btn--peligro" onClick={() => setConfirmando('vaciar')}>
-                  Empezar de cero
-                </button>
-              </div>
+              {modoServidor ? (
+                // Con servidor, «Volver al ejemplo» y «Empezar de cero» no
+                // borran este navegador: borran la cartera de toda la oficina.
+                <p className="mini tenue" style={{ marginTop: 18 }}>
+                  Con los datos en el servidor no se puede volver al ejemplo ni empezar de cero desde acá: borraría
+                  la cartera de todos los usuarios de la inmobiliaria.
+                </p>
+              ) : (
+                <div className="fila" style={{ marginTop: 18 }}>
+                  <button className="btn" onClick={() => setConfirmando('demo')}>
+                    Volver al ejemplo
+                  </button>
+                  <button className="btn btn--peligro" onClick={() => setConfirmando('vaciar')}>
+                    Empezar de cero
+                  </button>
+                </div>
+              )}
             </Panel>
           </div>
         )}
       </div>
+
+      {aRestaurar && (
+        <ConfirmarRestauracion
+          actual={db}
+          copia={aRestaurar}
+          modoServidor={modoServidor}
+          organizacion={organizacion}
+          onConfirmar={() => {
+            reemplazar(aRestaurar);
+            setAviso({ tono: 'ok', texto: 'Listo, se restauró la copia.' });
+          }}
+          onCerrar={() => setARestaurar(null)}
+        />
+      )}
 
       {confirmando === 'demo' && (
         <Confirmar
@@ -459,6 +484,63 @@ export default function Ajustes() {
         </Confirmar>
       )}
     </>
+  );
+}
+
+/**
+ * Restaurar reemplaza todo por lo que dice el archivo: lo que se cargó después
+ * de esa copia se borra. Con servidor, se borra para toda la oficina. Por eso
+ * se muestra antes cuánto se pierde.
+ */
+function ConfirmarRestauracion({
+  actual,
+  copia,
+  modoServidor,
+  organizacion,
+  onConfirmar,
+  onCerrar,
+}: {
+  actual: BaseDatos;
+  copia: BaseDatos;
+  modoServidor: boolean;
+  organizacion?: string;
+  onConfirmar: () => void;
+  onCerrar: () => void;
+}) {
+  const { borrar } = calcularCambios(actual, copia);
+  const perdidas = (
+    [
+      ['contrato', 'contrato', 'contratos'],
+      ['cuota', 'cuota', 'cuotas'],
+      ['pago', 'pago', 'pagos'],
+      ['liquidacion', 'liquidación', 'liquidaciones'],
+      ['gasto', 'gasto', 'gastos'],
+      ['persona', 'persona', 'personas'],
+      ['propiedad', 'propiedad', 'propiedades'],
+    ] as const
+  )
+    .map(([tabla, uno, varios]) => [borrar[tabla]?.length ?? 0, uno, varios] as const)
+    .filter(([n]) => n > 0);
+
+  return (
+    <Confirmar titulo="¿Restaurar esta copia?" textoAccion="Sí, restaurar" onConfirmar={onConfirmar} onCerrar={onCerrar}>
+      <p>
+        Se reemplaza todo lo cargado por lo que dice el archivo
+        {modoServidor ? (
+          <>
+            , <strong>para todos los usuarios de {organizacion ?? 'la inmobiliaria'}</strong>
+          </>
+        ) : null}
+        .
+      </p>
+      {perdidas.length > 0 ? (
+        <Nota tono="critico" titulo="Se pierde lo que no está en la copia">
+          <span>{perdidas.map(([n, uno, varios]) => plural(n, uno, varios)).join(', ')}.</span>
+        </Nota>
+      ) : (
+        <p className="mini tenue">No se pierde nada de lo que hay cargado ahora.</p>
+      )}
+    </Confirmar>
   );
 }
 

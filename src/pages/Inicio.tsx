@@ -13,12 +13,14 @@ import { MarcaNovedad } from '../components/NovedadModal';
 import { useDb } from '../data/store';
 import { alertas, deudores, resumenDelMes, serieCobranza } from '../domain/resumen';
 import { direccionDe } from '../domain/propiedades';
+import { ETIQUETA_INDICE } from '../domain/contratos';
 import {
   formatearFecha,
   formatearMoneda,
   formatearPeriodo,
   formatearPorcentaje,
   periodoActual,
+  sumarPeriodos,
   plural,
   ultimosPeriodos,
 } from '../domain/util';
@@ -150,6 +152,36 @@ export default function Inicio() {
             )}
           </Panel>
         </div>
+
+        <Panel
+          titulo={`Próximos aumentos · ${formatearPeriodo(sumarPeriodos(periodoActual(), 1), true)}`}
+          subtitulo="Los contratos que aumentan el mes que viene, para avisarle a cada inquilino con tiempo. Se proyectan con el último índice publicado."
+          comoLista
+        >
+          {alerta.ajustesDelMesSiguiente.length === 0 ? (
+            <Vacio titulo="El mes que viene no aumenta ningún contrato" />
+          ) : (
+            alerta.ajustesDelMesSiguiente.map(({ contrato, ajuste }) => {
+              const prop = propiedadDe(contrato.propiedadId);
+              return (
+                <Item
+                  key={contrato.id}
+                  onClick={() => navegar(`/contratos/${contrato.id}`)}
+                  avatar={<Avatar nombre={personaDe(contrato.inquilinoId)?.nombre ?? '—'} />}
+                  titulo={
+                    <>
+                      {personaDe(contrato.inquilinoId)?.nombre}
+                      <Pastilla tono="acento">+{ajuste.variacionPct.toFixed(1).replace('.', ',')} %</Pastilla>
+                    </>
+                  }
+                  sub={`${prop?.codigo} · ${ETIQUETA_INDICE[contrato.indiceAjuste]} · cada ${contrato.mesesAjuste} meses`}
+                  monto={formatearMoneda(ajuste.montoNuevo, contrato.moneda)}
+                  montoPie={`hoy ${formatearMoneda(ajuste.montoAnterior, contrato.moneda)}`}
+                />
+              );
+            })
+          )}
+        </Panel>
 
         <Panel
           titulo="Quién debe"

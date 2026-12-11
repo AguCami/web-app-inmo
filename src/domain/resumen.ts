@@ -1,7 +1,7 @@
 import type { BaseDatos, Contrato, ID, Periodo } from './types';
 import { cobradoDeCuota, resumenCobranza, saldoDeCuota } from './cobranzas';
 import { cronogramaAjustes, montosPactados, proximoAjuste, vigenciaContrato, type ProximoAjuste } from './contratos';
-import { diasEntre, hoy, periodoDe, redondear, sumar } from './util';
+import { diasEntre, hoy, periodoDe, redondear, sumar, sumarPeriodos } from './util';
 
 /* ─────────────────────── Números del mes ─────────────────────────── */
 
@@ -70,6 +70,8 @@ export interface Alertas {
    * ya tienen el índice para calcularse: se le puede avisar al inquilino.
    */
   ajustesDelMes: { contrato: Contrato; ajuste: ProximoAjuste }[];
+  /** Los que aumentan el mes que viene, proyectados con el último índice publicado. */
+  ajustesDelMesSiguiente: { contrato: Contrato; ajuste: ProximoAjuste }[];
   propiedadesVacias: number;
   liquidacionesSinPagar: number;
   montoSinRendir: number;
@@ -90,26 +92,31 @@ export function alertas(db: BaseDatos): Alertas {
     .sort((a, b) => a.ajuste.diasRestantes - b.ajuste.diasRestantes);
 
   const mes = periodoDe(hoy());
-  const ajustesDelMes = activos
-    .filter((c) => c.indiceAjuste !== 'SIN_AJUSTE')
-    .map((contrato) => {
-      const tramos = cronogramaAjustes(contrato, db.indices, montosPactados(contrato, db.cuotas));
-      const i = tramos.findIndex((t, n) => n > 0 && !t.pactado && t.periodoDesde === mes);
-      if (i <= 0) return null;
-      const ajuste: ProximoAjuste = {
-        periodo: mes,
-        montoAnterior: tramos[i - 1].monto,
-        montoNuevo: tramos[i].monto,
-        variacionPct: tramos[i].variacionPct,
-        diasRestantes: 0,
-      };
-      return { contrato, ajuste };
-    })
-    .filter((x): x is { contrato: Contrato; ajuste: ProximoAjuste } => x !== null)
-    .sort((a, b) => b.ajuste.montoNuevo - a.ajuste.montoNuevo);
+  const ajustesDe = (periodo: Periodo) =>
+    activos
+      .filter((c) => c.indiceAjuste !== 'SIN_AJUSTE')
+      .map((contrato) => {
+        const tramos = cronogramaAjustes(contrato, db.indices, montosPactados(contrato, db.cuotas));
+        const i = tramos.findIndex((t, n) => n > 0 && !t.pactado && t.periodoDesde === periodo);
+        if (i <= 0) return null;
+        const ajuste: ProximoAjuste = {
+          periodo,
+          montoAnterior: tramos[i - 1].monto,
+          montoNuevo: tramos[i].monto,
+          variacionPct: tramos[i].variacionPct,
+          diasRestantes: diasEntre(hoy(), `${periodo}-01`),
+        };
+        return { contrato, ajuste };
+      })
+      .filter((x): x is { contrato: Contrato; ajuste: ProximoAjuste } => x !== null)
+      .sort((a, b) => b.ajuste.montoNuevo - a.ajuste.montoNuevo);
+  const ajustesDelMes = ajustesDe(mes).map((x) => ({ ...x, ajuste: { ...x.ajuste, diasRestantes: 0 } }));
+  // Los del mes que viene: para avisarle a cada inquilino con tiempo.
+  const ajustesDelMesSiguiente = ajustesDe(sumarPeriodos(mes, 1));
 
   return {
     ajustesDelMes,
+    ajustesDelMesSiguiente,
     cuotasVencidas: conSaldo.length,
     deudaTotal: redondear(sumar(conSaldo, (c) => saldoDeCuota(c, db.pagos))),
     contratosPorVencer: activos

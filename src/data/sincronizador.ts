@@ -21,12 +21,17 @@ import { aplicarCambios, calcularCambios, hayCambios } from './remoto';
 export type EstadoSincronizacion = 'al_dia' | 'guardando' | 'error';
 
 const ESPERA_MS = 700;
+/** Tras un error se espera cada vez más antes de reintentar, hasta un minuto. */
+const PRIMER_REINTENTO_MS = 2_000;
+const MAXIMO_REINTENTO_MS = 60_000;
 
 export class Sincronizador {
   private confirmada: BaseDatos;
   private pendiente: BaseDatos | null = null;
   private reloj: ReturnType<typeof setTimeout> | null = null;
   private enVuelo = false;
+  /** Errores seguidos: alargan la espera del próximo intento. */
+  private fallos = 0;
 
   constructor(
     private organizacionId: string,
@@ -66,14 +71,22 @@ export class Sincronizador {
     try {
       await aplicarCambios(cambios, this.organizacionId);
       this.confirmada = objetivo;
+      this.fallos = 0;
       // Mientras se escribía pudo cambiar algo más.
       if (this.pendiente === objetivo) this.pendiente = null;
       this.alCambiarEstado(this.pendiente ? 'guardando' : 'al_dia');
     } catch (e) {
+      this.fallos += 1;
       this.alCambiarEstado('error', e instanceof Error ? e.message : String(e));
     } finally {
       this.enVuelo = false;
-      if (this.pendiente) this.reloj = setTimeout(() => void this.vaciarCola(), ESPERA_MS);
+      // Si falló, no se insiste cada 700 ms: un error que no se arregla solo
+      // (una columna que falta, un permiso) lo único que haría es martillar
+      // al servidor. Se espera 2 s, 4 s, 8 s… hasta un minuto.
+      const espera = this.fallos
+        ? Math.min(MAXIMO_REINTENTO_MS, PRIMER_REINTENTO_MS * 2 ** (this.fallos - 1))
+        : ESPERA_MS;
+      if (this.pendiente) this.reloj = setTimeout(() => void this.vaciarCola(), espera);
     }
   }
 

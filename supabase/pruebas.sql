@@ -18,6 +18,7 @@ end $$;
 
 /* ── Dos inmobiliarias, un usuario cada una ── */
 insert into auth.users (id, email) values
+  ('33333333-3333-3333-3333-333333333333', 'carla@mym.com'),
   ('11111111-1111-1111-1111-111111111111', 'ana@mym.com'),
   ('22222222-2222-2222-2222-222222222222', 'beto@otra.com');
 
@@ -27,7 +28,9 @@ insert into organizacion (id, nombre) values
 
 insert into miembro (organizacion_id, usuario_id, rol) values
   ('aaaaaaaa-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111', 'dueño'),
-  ('bbbbbbbb-0000-0000-0000-000000000002', '22222222-2222-2222-2222-222222222222', 'dueño');
+  ('bbbbbbbb-0000-0000-0000-000000000002', '22222222-2222-2222-2222-222222222222', 'dueño'),
+  -- Carla es de la inmobiliaria de Ana, pero de solo lectura.
+  ('aaaaaaaa-0000-0000-0000-000000000001', '33333333-3333-3333-3333-333333333333', 'lectura');
 
 /* ── Ana carga su cartera ── */
 set role authenticated;
@@ -55,6 +58,49 @@ insert into adjunto (organizacion_id, id, "contratoId", "novedadId", "nombre", "
          ('aaaaaaaa-0000-0000-0000-000000000001', 'adj_2', 'con_1', null, 'contrato.pdf', '2026-01-01');
 
 select afirmar('Ana ve su cartera', (select count(*) from contrato) = 1);
+
+/* ── Cada fila sabe cuándo se tocó ── */
+select afirmar('la fila nueva tiene fecha de modificación',
+  (select "actualizado" is not null from persona where id = 'per_1'));
+update persona set "actualizado" = '2000-01-01' where id = 'per_1';
+select afirmar('la pone la base aunque la app mande otra',
+  (select "actualizado" > '2020-01-01' from persona where id = 'per_1'));
+
+/* ── El rol «lectura» ve, pero no toca ── */
+set request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333"}';
+select afirmar('Carla (lectura) ve la cartera', (select count(*) from contrato) = 1);
+do $$ begin
+  begin
+    insert into persona (organizacion_id, id, "nombre")
+      values ('aaaaaaaa-0000-0000-0000-000000000001', 'per_carla', 'Intruso');
+    raise exception '✗ un usuario de lectura pudo cargar una persona';
+  exception when insufficient_privilege then
+    raise notice '✓ un usuario de lectura no puede cargar nada';
+  end;
+end $$;
+update persona set "nombre" = 'Cambiado' where id = 'per_1';
+delete from pago where id = 'pag_1';
+set request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111"}';
+select afirmar('ni modificar', (select "nombre" from persona where id = 'per_1') = 'Marta Suárez');
+select afirmar('ni borrar', (select count(*) from pago where id = 'pag_1') = 1);
+set request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333"}';
+do $$ begin
+  begin
+    perform reservar_recibo('aaaaaaaa-0000-0000-0000-000000000001');
+    raise exception '✗ un usuario de lectura pudo pedir un número de recibo';
+  exception when insufficient_privilege then
+    raise notice '✓ ni pedir números de recibo';
+  end;
+end $$;
+do $$ begin
+  begin
+    insert into storage.objects (bucket_id, name) values ('adjuntos', 'aaaaaaaa-0000-0000-0000-000000000001/x.pdf');
+    raise exception '✗ un usuario de lectura pudo subir un archivo';
+  exception when insufficient_privilege then
+    raise notice '✓ ni subir archivos';
+  end;
+end $$;
+set request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111"}';
 
 /* ── Cuotas y recibos que no se pueden repetir ── */
 set request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111"}';

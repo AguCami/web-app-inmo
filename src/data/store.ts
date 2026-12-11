@@ -113,6 +113,9 @@ interface EstadoApp {
   eliminarLiquidacion: (id: ID) => void;
 }
 
+const ROL_LECTURA = 'lectura';
+const MENSAJE_LECTURA = 'Tu usuario es de solo lectura: los cambios no se guardan.';
+
 function upsert<T extends { id: ID }>(lista: T[], item: T): T[] {
   const i = lista.findIndex((x) => x.id === item.id);
   if (i === -1) return [...lista, item];
@@ -133,13 +136,20 @@ export const useApp = create<EstadoApp>((set, get) => {
    * inmobiliaria no queda tirada en el disco de una máquina compartida
    * después de cerrar sesión. Se pierden, como mucho, los últimos segundos.
    */
-  const mutar = (fn: (db: BaseDatos) => BaseDatos) =>
+  const mutar = (fn: (db: BaseDatos) => BaseDatos) => {
+    // Un usuario de solo lectura no tiene sincronizador: la base le rechazaría
+    // cualquier escritura. Se avisa en vez de mostrar un cambio que no se guarda.
+    if (get().sesion?.rol === ROL_LECTURA) {
+      anotarEstado('error', MENSAJE_LECTURA);
+      return;
+    }
     set((estado) => {
       const db = fn(estado.db);
       if (sincronizador) sincronizador.encolar(db);
       else guardarBase(db);
       return { db };
     });
+  };
 
   /** Trae la base del servidor y deja el sincronizador listo para esa sesión. */
   const abrirSesion = async (sesion: Sesion) => {
@@ -147,8 +157,10 @@ export const useApp = create<EstadoApp>((set, get) => {
     usarServidorParaArchivos(sesion.organizacionId);
     try {
       const db = conRecibos(await cargarDesdeServidor());
-      sincronizador = new Sincronizador(sesion.organizacionId, db, anotarEstado);
       set({ db, sincronizacion: 'al_dia', errorSincronizacion: undefined });
+      // Con solo lectura no se escribe nada, ni siquiera los índices.
+      if (sesion.rol === ROL_LECTURA) return;
+      sincronizador = new Sincronizador(sesion.organizacionId, db, anotarEstado);
       // Recién ahora hay una base donde volcar los índices: antes del login
       // se escribiría en el navegador, que en modo cuentas no se toca.
       void get().sincronizarIndices();
@@ -409,6 +421,7 @@ export const useApp = create<EstadoApp>((set, get) => {
 
     registrarPago: async (pago) => {
       const { sesion } = get();
+      if (sesion?.rol === ROL_LECTURA) throw new Error(MENSAJE_LECTURA);
       // Con servidor, el número lo da la base, para que dos personas cobrando
       // a la vez no den el mismo. Sin servidor (o con un esquema viejo), sale
       // de acá, sin bajar nunca del último que se dio.

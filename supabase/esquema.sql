@@ -52,6 +52,19 @@ as $$
   select organizacion_id from miembro where usuario_id = auth.uid()
 $$;
 
+-- Las organizaciones donde quien pide puede escribir: dueño u operador. El
+-- rol «lectura» ve todo y no toca nada.
+create or replace function mis_organizaciones_editables()
+returns setof uuid
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select organizacion_id from miembro
+   where usuario_id = auth.uid() and rol in ('dueño', 'operador')
+$$;
+
 alter table organizacion enable row level security;
 alter table miembro      enable row level security;
 
@@ -303,8 +316,9 @@ end $$;
 
 /* ──────────────────────────── Seguridad por fila ──────────────────────── */
 
--- Una sola regla para todas: se ve y se toca lo de las organizaciones a las
--- que pertenece quien pide. Sin sesión, auth.uid() es null y no se ve nada.
+-- La misma regla para todas: se ve lo de las organizaciones a las que
+-- pertenece quien pide, y se escribe solo donde es dueño u operador. Sin
+-- sesión, auth.uid() es null y no se ve nada.
 do $$
 declare t text;
 begin
@@ -313,11 +327,55 @@ begin
     'cuota', 'pago', 'gasto', 'novedad', 'adjunto', 'indice'
   ] loop
     execute format('alter table %I enable row level security', t);
+    -- La política única de antes, que dejaba escribir a cualquier miembro.
     execute format('drop policy if exists "solo mi organizacion" on %I', t);
+    execute format('drop policy if exists "ver lo de mi organizacion" on %I', t);
+    execute format('drop policy if exists "cargar en mi organizacion" on %I', t);
+    execute format('drop policy if exists "editar en mi organizacion" on %I', t);
+    execute format('drop policy if exists "borrar en mi organizacion" on %I', t);
     execute format(
-      'create policy "solo mi organizacion" on %I for all
-         using (organizacion_id in (select mis_organizaciones()))
-         with check (organizacion_id in (select mis_organizaciones()))', t);
+      'create policy "ver lo de mi organizacion" on %I for select
+         using (organizacion_id in (select mis_organizaciones()))', t);
+    execute format(
+      'create policy "cargar en mi organizacion" on %I for insert
+         with check (organizacion_id in (select mis_organizaciones_editables()))', t);
+    execute format(
+      'create policy "editar en mi organizacion" on %I for update
+         using (organizacion_id in (select mis_organizaciones_editables()))
+         with check (organizacion_id in (select mis_organizaciones_editables()))', t);
+    execute format(
+      'create policy "borrar en mi organizacion" on %I for delete
+         using (organizacion_id in (select mis_organizaciones_editables()))', t);
+  end loop;
+end $$;
+
+/* ─────────────────────── Fecha de la última modificación ─────────────── */
+
+-- Cada fila sabe cuándo se tocó por última vez. La pone la base, no la app:
+-- así no depende del reloj de cada computadora. Sirve para darse cuenta de
+-- que otra persona cambió una fila mientras alguien la tenía abierta.
+create or replace function marcar_actualizado()
+returns trigger
+language plpgsql
+as $$
+begin
+  new."actualizado" := now();
+  return new;
+end $$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'configuracion', 'persona', 'propiedad', 'contrato', 'liquidacion',
+    'cuota', 'pago', 'gasto', 'novedad', 'adjunto', 'indice'
+  ] loop
+    execute format('alter table %I add column if not exists "actualizado" timestamptz not null default now()', t);
+    execute format('drop trigger if exists marcar_actualizado on %I', t);
+    -- También al insertar: si la app manda la columna vacía, igual queda la hora.
+    execute format(
+      'create trigger marcar_actualizado before insert or update on %I
+         for each row execute function marcar_actualizado()', t);
   end loop;
 end $$;
 
@@ -361,19 +419,19 @@ begin
   create policy "adjuntos: subir a mi organizacion" on storage.objects
     for insert to authenticated
     with check (bucket_id = 'adjuntos'
-                and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones() o));
+                and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones_editables() o));
 
   create policy "adjuntos: reemplazar en mi organizacion" on storage.objects
     for update to authenticated
     using (bucket_id = 'adjuntos'
-           and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones() o))
+           and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones_editables() o))
     with check (bucket_id = 'adjuntos'
-                and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones() o));
+                and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones_editables() o));
 
   create policy "adjuntos: borrar los de mi organizacion" on storage.objects
     for delete to authenticated
     using (bucket_id = 'adjuntos'
-           and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones() o));
+           and (storage.foldername(name))[1] in (select o::text from public.mis_organizaciones_editables() o));
 end $$;
 
 /* ───────────────────────────── Números de recibo ──────────────────────── */
@@ -399,8 +457,8 @@ declare
   mayor   integer;
   numero  integer;
 begin
-  if org is null or org not in (select mis_organizaciones()) then
-    raise exception 'No pertenecés a esa inmobiliaria' using errcode = '42501';
+  if org is null or org not in (select mis_organizaciones_editables()) then
+    raise exception 'Tu usuario no puede cobrar en esa inmobiliaria' using errcode = '42501';
   end if;
 
   select coalesce(max(nullif(regexp_replace("recibo", '\D', '', 'g'), '')::integer), 0)
@@ -432,7 +490,9 @@ grant select, insert, update, delete on
 grant select on organizacion, miembro to authenticated;
 grant execute on function mis_organizaciones() to authenticated;
 grant execute on function reservar_recibo(uuid) to authenticated;
+grant execute on function mis_organizaciones_editables() to authenticated;
 
 revoke all on all tables in schema public from anon;
 revoke execute on function mis_organizaciones() from anon, public;
 revoke execute on function reservar_recibo(uuid) from anon, public;
+revoke execute on function mis_organizaciones_editables() from anon, public;

@@ -1,5 +1,5 @@
 import type { BaseDatos } from '../domain/types';
-import { numerarRecibos } from '../domain/cobranzas';
+import { cerrarSaldosParciales, numerarRecibos } from '../domain/cobranzas';
 import { sanear } from '../domain/integridad';
 import { aBase64, borrarArchivos, desdeBase64 } from './archivos';
 import { crearBaseDemo, VERSION_BD } from './seed';
@@ -20,7 +20,7 @@ export function cargarBase(): BaseDatos {
         // Repara bases que quedaron con huérfanos de versiones anteriores,
         // cuando borrar un contrato no arrastraba sus cuotas.
         const { db, huboCambios, archivosHuerfanos } = sanear(datos);
-        const migrada = conRecibos(migrarNombre(db));
+        const migrada = sinSaldosParciales(conRecibos(migrarNombre(db)));
         if (huboCambios || migrada !== db) {
           guardarBase(migrada);
           void borrarArchivos(archivosHuerfanos);
@@ -59,6 +59,15 @@ function migrarNombre(db: BaseDatos): BaseDatos {
 export function conRecibos(db: BaseDatos): BaseDatos {
   const pagos = numerarRecibos(db.pagos);
   return pagos === db.pagos ? db : { ...db, pagos };
+}
+
+/**
+ * Ya no hay pagos parciales: las cuotas cobradas antes con un importe menor,
+ * que quedaron con saldo, se cierran en lo que se cobró.
+ */
+export function sinSaldosParciales(db: BaseDatos): BaseDatos {
+  const { cuotas, liquidaciones } = cerrarSaldosParciales(db.cuotas, db.pagos, db.liquidaciones);
+  return cuotas === db.cuotas ? db : { ...db, cuotas, liquidaciones };
 }
 
 export function guardarBase(db: BaseDatos): void {

@@ -19,7 +19,7 @@ import { armarLiquidacion } from '../domain/liquidaciones';
 import { sanear, type ColeccionBorrable } from '../domain/integridad';
 import { hoy, nuevoId, periodoActual } from '../domain/util';
 import { borrarArchivos, guardarArchivo, MAXIMO_POR_ARCHIVO, usarServidorParaArchivos } from './archivos';
-import { cargarBase, conRecibos, guardarBase } from './db';
+import { cargarBase, conRecibos, guardarBase, sinSaldosParciales } from './db';
 import { aplicarCambios, calcularCambios, cargarDesdeServidor } from './remoto';
 import { HAY_SERVIDOR, ingresar, salir, sesionActual, type Sesion } from './servidor';
 import { Sincronizador, type EstadoSincronizacion } from './sincronizador';
@@ -154,6 +154,10 @@ export const useApp = create<EstadoApp>((set, get) => {
       const db = conRecibos(await cargarDesdeServidor());
       sincronizador = new Sincronizador(sesion.organizacionId, db, anotarEstado);
       set({ db, sincronizacion: 'al_dia', errorSincronizacion: undefined });
+      // Las cuotas que quedaron con saldo de cuando había pagos parciales se
+      // cierran, y se guarda en el servidor para que quede igual en todos lados.
+      const cerrada = sinSaldosParciales(db);
+      if (cerrada !== db) mutar(() => cerrada);
       // Recién ahora hay una base donde volcar los índices: antes del login
       // se escribiría en el navegador, que en modo cuentas no se toca.
       void get().sincronizarIndices();

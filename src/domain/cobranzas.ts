@@ -4,6 +4,7 @@ import type {
   EstadoCuota,
   ISODate,
   ItemCuota,
+  Liquidacion,
   MontoPactado,
   Pago,
   Periodo,
@@ -326,13 +327,66 @@ export function fijarAlquilerAlCobrar(cuota: Cuota, pagos: Pago[], monto: number
 /** Al borrar el cobro de una cuota, el alquiler vuelve al valor que tenía. */
 export function sinAlquilerFijado(cuota: Cuota, pagos: Pago[]): Cuota {
   if (pagos.some((p) => p.cuotaId === cuota.id)) return cuota;
-  if (!cuota.items.some((i) => i.pactado)) return cuota;
+  if (!cuota.items.some((i) => i.pactado || i.montoOriginal !== undefined)) return cuota;
   const items = cuota.items.map((item) => {
-    if (!item.pactado) return item;
+    if (!item.pactado && item.montoOriginal === undefined) return item;
     const { pactado: _p, montoOriginal, ...resto } = item;
     return { ...resto, monto: montoOriginal ?? item.monto };
   });
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
+}
+
+/**
+ * Las cuotas cobradas antes de que dejara de haber pagos parciales, que
+ * quedaron con saldo: se cierran en lo que se cobró. Se descuenta del
+ * alquiler (y si no alcanza, de lo demás), sin tocar el valor del contrato.
+ *
+ * Si la cuota ya se le rindió al dueño en parte, la proporción liquidada se
+ * reescala: lo rendido sobre lo cobrado pasa a ser el total, y así no sale
+ * una liquidación complementaria por plata que ya se le dio.
+ * Devuelve las mismas listas si no había nada que cerrar.
+ */
+export function cerrarSaldosParciales(
+  cuotas: Cuota[],
+  pagos: Pago[],
+  liquidaciones: Liquidacion[],
+): { cuotas: Cuota[]; liquidaciones: Liquidacion[] } {
+  const escala = new Map<string, number>();
+  const nuevas = cuotas.map((cuota) => {
+    if (cuota.estado === 'anulada' || cuota.total <= 0) return cuota;
+    if (!pagos.some((p) => p.cuotaId === cuota.id)) return cuota;
+    const saldo = saldoDeCuota(cuota, pagos);
+    if (saldo <= 0.01) return cuota;
+
+    let falta = saldo;
+    const orden = cuota.items
+      .map((item, i) => ({ item, i }))
+      .sort((a, b) => Number(b.item.tipo === 'alquiler') - Number(a.item.tipo === 'alquiler'));
+    const items = [...cuota.items];
+    for (const { item, i } of orden) {
+      if (falta <= 0.01 || item.monto <= 0) continue;
+      const baja = Math.min(item.monto, falta);
+      items[i] = { ...item, monto: redondear(item.monto - baja), montoOriginal: item.montoOriginal ?? item.monto };
+      falta = redondear(falta - baja);
+    }
+    const total = redondear(sumar(items, (i) => i.monto));
+    if (total > 0) escala.set(cuota.id, cuota.total / total);
+    return { ...cuota, items, total };
+  });
+  if (escala.size === 0) return { cuotas, liquidaciones };
+
+  const liqs = liquidaciones.map((liq) => {
+    if (!liq.items.some((i) => i.tipo === 'alquiler_cobrado' && i.referenciaId && escala.has(i.referenciaId))) return liq;
+    return {
+      ...liq,
+      items: liq.items.map((i) =>
+        i.tipo === 'alquiler_cobrado' && i.referenciaId && escala.has(i.referenciaId)
+          ? { ...i, proporcion: Math.min(1, redondear((i.proporcion ?? 1) * escala.get(i.referenciaId)!, 6)) }
+          : i,
+      ),
+    };
+  });
+  return { cuotas: nuevas, liquidaciones: liqs };
 }
 
 /**

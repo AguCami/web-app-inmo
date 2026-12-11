@@ -362,6 +362,23 @@ const cuotaNov = { id: 'qn', contratoId: 'c1', periodo: '2026-11', vencimiento: 
 const recalc = cobranzas.recalcularAlquileres(ctoPact, [ajustada, cuotaNov], [pagoAj], [], '2026-10');
 ok('la cuota siguiente ya emitida se recalcula', recalc[1].total === 104500, String(recalc[1].total));
 
+/* ── Las cuotas con saldo de antes se cierran en lo cobrado ── */
+const vieja = { id: 'qx', contratoId: 'c1', periodo: '2026-09', vencimiento: '2026-09-10', moneda: 'ARS',
+  items: [{ descripcion: 'Alquiler', monto: 100000, tipo: 'alquiler' }, { descripcion: 'Luz', monto: 10000, tipo: 'servicio' }],
+  total: 110000, estado: 'pagada' };
+const pagoViejo = { id: 'px', cuotaId: 'qx', fecha: '2026-09-05', monto: 99000, moneda: 'ARS', medio: 'efectivo' };
+const liqVieja = { id: 'lx', items: [{ tipo: 'alquiler_cobrado', referenciaId: 'qx', monto: 99000, proporcion: 0.9 }] };
+const sinCobrar = { ...vieja, id: 'qy' };
+const cerradas = cobranzas.cerrarSaldosParciales([vieja, sinCobrar], [pagoViejo], [liqVieja]);
+ok('la cuota cobrada de menos queda sin saldo', cobranzas.saldoDeCuota(cerradas.cuotas[0], [pagoViejo]) === 0);
+ok('se descuenta del alquiler y la luz queda igual',
+  cerradas.cuotas[0].items[0].monto === 89000 && cerradas.cuotas[0].items[1].monto === 10000);
+ok('la que no se cobró no se toca', cerradas.cuotas[1] === sinCobrar);
+ok('lo ya rendido al dueño cuenta como total', cerradas.liquidaciones[0].items[0].proporcion === 1);
+ok('y no sale otra liquidación por la diferencia',
+  liqs.proporcionPendiente(cerradas.cuotas[0], [pagoViejo], cerradas.liquidaciones) === 0);
+ok('sin saldos viejos no cambia nada', cobranzas.cerrarSaldosParciales(cerradas.cuotas, [pagoViejo], []).cuotas === cerradas.cuotas);
+
 /* ── Lo saldado al empezar no se vuelve a liquidar ── */
 const ctxPrevio = ctxLiq('efectivo');
 ctxPrevio.pagos = cobranzas.pagosDeSaldoPrevio(ctxPrevio.cuotas, [], '2026-10');

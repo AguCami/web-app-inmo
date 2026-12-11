@@ -1,6 +1,6 @@
 import type { BaseDatos, Contrato, ID, Periodo } from './types';
 import { cobradoDeCuota, resumenCobranza, saldoDeCuota } from './cobranzas';
-import { cronogramaAjustes, proximoAjuste, vigenciaContrato, type ProximoAjuste } from './contratos';
+import { cronogramaAjustes, montosPactados, proximoAjuste, vigenciaContrato, type ProximoAjuste } from './contratos';
 import { diasEntre, hoy, periodoDe, redondear, sumar } from './util';
 
 /* ─────────────────────── Números del mes ─────────────────────────── */
@@ -84,7 +84,7 @@ export function alertas(db: BaseDatos): Alertas {
   const sinPagar = db.liquidaciones.filter((l) => l.estado !== 'pagada');
 
   const ajustesProximos = activos
-    .map((contrato) => ({ contrato, ajuste: proximoAjuste(contrato, db.indices) }))
+    .map((contrato) => ({ contrato, ajuste: proximoAjuste(contrato, db.indices, undefined, montosPactados(contrato, db.cuotas)) }))
     .filter((x): x is { contrato: Contrato; ajuste: ProximoAjuste } => x.ajuste !== null)
     .filter((x) => x.ajuste.diasRestantes <= 60)
     .sort((a, b) => a.ajuste.diasRestantes - b.ajuste.diasRestantes);
@@ -93,8 +93,8 @@ export function alertas(db: BaseDatos): Alertas {
   const ajustesDelMes = activos
     .filter((c) => c.indiceAjuste !== 'SIN_AJUSTE')
     .map((contrato) => {
-      const tramos = cronogramaAjustes(contrato, db.indices);
-      const i = tramos.findIndex((t, n) => n > 0 && t.periodoDesde === mes);
+      const tramos = cronogramaAjustes(contrato, db.indices, montosPactados(contrato, db.cuotas));
+      const i = tramos.findIndex((t, n) => n > 0 && !t.pactado && t.periodoDesde === mes);
       if (i <= 0) return null;
       const ajuste: ProximoAjuste = {
         periodo: mes,

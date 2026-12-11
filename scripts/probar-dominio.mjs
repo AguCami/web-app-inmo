@@ -30,6 +30,7 @@ const { saludDeLosDatos, DIAS_TOLERADOS } = await empaquetar('src/domain/salud.t
 const ipc = await empaquetar('src/domain/ipcCordoba.ts', 'ipc.mjs');
 const nac = await empaquetar('src/domain/indicesNacionales.ts', 'nacionales.mjs');
 const { valorIndice, cronogramaAjustes } = await empaquetar('src/domain/contratos.ts', 'contratos-indice.mjs');
+const contratos = await empaquetar('src/domain/contratos.ts', 'contratos-todo.mjs');
 const cobranzas = await empaquetar('src/domain/cobranzas.ts', 'cobranzas.mjs');
 const liqs = await empaquetar('src/domain/liquidaciones.ts', 'liquidaciones.mjs');
 
@@ -334,16 +335,32 @@ ok('el desglose suma lo cobrado', cobradoServ.desglose.reduce((a, p) => a + p.mo
 ok('los honorarios siguen siendo solo sobre el alquiler', conServ.neto === 110000, String(conServ.neto));
 ok('sin servicios no hay desglose', enEfectivo.items[0].desglose === undefined);
 
-/* ── No hay pagos parciales: cobrar menos cancela la cuota ── */
+/* ── No hay pagos parciales: lo cobrado pasa a ser el alquiler ── */
 const cuotaAj = { id: 'qa', contratoId: 'c1', periodo: '2026-10', vencimiento: '2026-10-10', moneda: 'ARS',
   items: [{ descripcion: 'Alquiler', monto: 100000, tipo: 'alquiler' }], total: 100000, estado: 'pendiente' };
-const ajustada = cobranzas.ajustarAlCobrado(cuotaAj, [], 95000);
+const ajustada = cobranzas.fijarAlquilerAlCobrar(cuotaAj, [], 95000);
 const pagoAj = { id: 'pz', cuotaId: 'qa', fecha: '2026-10-05', monto: 95000, moneda: 'ARS', medio: 'efectivo' };
-ok('cobrar menos deja la cuota en lo cobrado', ajustada.total === 95000, String(ajustada.total));
+ok('cobrar otro importe deja la cuota en lo cobrado', ajustada.total === 95000, String(ajustada.total));
 ok('y no queda saldo pendiente', cobranzas.saldoDeCuota(ajustada, [pagoAj]) === 0);
-ok('el descuento figura en la cuota', ajustada.items.some((i) => i.monto === -5000));
-ok('cobrar el total no agrega nada', cobranzas.ajustarAlCobrado(cuotaAj, [], 100000) === cuotaAj);
-ok('al borrar el cobro se deshace el ajuste', cobranzas.sinAjusteAlCobrar(ajustada, []).total === 100000);
+ok('el alquiler queda en el valor cobrado', ajustada.items[0].monto === 95000 && ajustada.items[0].pactado === true);
+ok('cobrar el total no cambia nada', cobranzas.fijarAlquilerAlCobrar(cuotaAj, [], 100000) === cuotaAj);
+ok('al borrar el cobro vuelve al valor anterior', cobranzas.sinAlquilerFijado(ajustada, []).total === 100000);
+
+// Contrato desde agosto, ajuste fijo del 10 % cada 3 meses: nov sube.
+const ctoPact = { ...viejo, id: 'c1', fechaInicio: '2026-08-01', fechaFin: '2027-07-31', montoInicial: 100000,
+  indiceAjuste: 'PORCENTAJE_FIJO', porcentajeFijo: 10, mesesAjuste: 3, conceptosFijos: [] };
+const sinPacto = contratos.montoVigente(ctoPact, '2026-11', []);
+const pactados = contratos.montosPactados(ctoPact, [ajustada]);
+ok('el valor cobrado rige desde ese mes', contratos.montoVigente(ctoPact, '2026-10', [], pactados) === 95000);
+ok('la actualización siguiente se calcula sobre el valor cobrado',
+  contratos.montoVigente(ctoPact, '2026-11', [], pactados) === 104500, `${contratos.montoVigente(ctoPact, '2026-11', [], pactados)} (sin pacto ${sinPacto})`);
+ok('el mes anterior no cambia', contratos.montoVigente(ctoPact, '2026-09', [], pactados) === 100000);
+ok('el próximo ajuste no confunde el valor cobrado con una actualización',
+  contratos.proximoAjuste({ ...ctoPact, estado: 'activo' }, [], '2026-09', pactados)?.periodo === '2026-11');
+const cuotaNov = { id: 'qn', contratoId: 'c1', periodo: '2026-11', vencimiento: '2026-11-10', moneda: 'ARS',
+  items: [{ descripcion: 'Alquiler', monto: 110000, tipo: 'alquiler' }], total: 110000, estado: 'pendiente' };
+const recalc = cobranzas.recalcularAlquileres(ctoPact, [ajustada, cuotaNov], [pagoAj], [], '2026-10');
+ok('la cuota siguiente ya emitida se recalcula', recalc[1].total === 104500, String(recalc[1].total));
 
 /* ── Lo saldado al empezar no se vuelve a liquidar ── */
 const ctxPrevio = ctxLiq('efectivo');

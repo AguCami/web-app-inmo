@@ -136,6 +136,8 @@ export interface TramoAjuste {
   monto: number;
   coeficiente: number;
   variacionPct: number;
+  /** El tramo arranca porque se cobró otro valor, no por una actualización. */
+  pactado?: boolean;
 }
 
 /* ──────────────────────────── Cobranzas ───────────────────────────── */
@@ -151,6 +153,19 @@ export interface ItemCuota {
    * expensas del mes). Mientras tanto vale 0 y no suma al total.
    */
   aCompletar?: boolean;
+  /**
+   * Solo en el alquiler: al cobrar se puso otro importe y ese pasa a ser el
+   * valor del alquiler. Las actualizaciones siguientes se calculan sobre él.
+   */
+  pactado?: boolean;
+  /** El importe que tenía antes de cambiarlo al cobrar, para poder deshacerlo. */
+  montoOriginal?: number;
+}
+
+/** Un valor de alquiler fijado al cobrar: rige desde ese período. */
+export interface MontoPactado {
+  periodo: Periodo;
+  monto: number;
 }
 
 export interface Cuota {

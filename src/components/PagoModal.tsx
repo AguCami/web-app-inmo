@@ -77,6 +77,8 @@ export function PagoModal({
   const punitoriosNum = Number(punitorios) || 0;
   const total = montoNum + punitoriosNum;
   const quedaSaldo = saldoConServicios - montoNum;
+  const yaTienePagos = db.pagos.some((p) => p.cuotaId === cuota.id);
+  const alquilerActual = sumar(cuota.items.filter((i) => i.tipo === 'alquiler'), (i) => i.monto);
 
   return (
     <Modal
@@ -97,7 +99,7 @@ export function PagoModal({
                   new Map(aCompletar.map(({ indice }) => [indice, Number(servicios[indice]) || 0])),
                 );
               }
-              // Lo que se cobra cancela la cuota: si es menos, la diferencia se descuenta.
+              // Lo que se cobra cancela la cuota: si es otro importe, pasa a ser el alquiler.
               ajustarCuota(cuota.id, montoNum);
               const pago = registrar({
                 cuotaId: cuota.id,
@@ -202,8 +204,8 @@ export function PagoModal({
         <Campo
           etiqueta="Monto"
           ayuda={
-            quedaSaldo > 0.01
-              ? `Cancela la cuota: se descuentan ${formatearMoneda(quedaSaldo, cuota.moneda)} y no queda saldo pendiente`
+            Math.abs(quedaSaldo) > 0.01 && !yaTienePagos
+              ? `Cancela la cuota. El alquiler pasa a ser ${formatearMoneda(Math.max(0, alquilerActual - quedaSaldo), cuota.moneda)} y las próximas actualizaciones se calculan sobre ese valor.`
               : 'Cancela la cuota'
           }
         >

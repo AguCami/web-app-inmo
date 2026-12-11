@@ -8,6 +8,7 @@ import { IconoBuscar, IconoContratos, IconoMas } from '../components/iconos';
 import { useApp, useDb } from '../data/store';
 import {
   ETIQUETA_INDICE,
+  montosPactados,
   montoVigente,
   proximoAjuste,
   siguienteNumeroContrato,
@@ -157,7 +158,7 @@ export default function Contratos() {
               const prop = propiedadDe(c.propiedadId);
               const inquilino = personaDe(c.inquilinoId);
               const vig = vigenciaContrato(c);
-              const ajuste = proximoAjuste(c, db.indices);
+              const ajuste = proximoAjuste(c, db.indices, undefined, montosPactados(c, db.cuotas));
 
               return (
                 <button key={c.id} className="carta" onClick={() => navegar(`/contratos/${c.id}`)}>
@@ -180,7 +181,7 @@ export default function Contratos() {
 
                   <div className="carta__pie">
                     <div className="carta__monto">
-                      {formatearMoneda(montoVigente(c, periodoActual(), db.indices), c.moneda)}
+                      {formatearMoneda(montoVigente(c, periodoActual(), db.indices, montosPactados(c, db.cuotas)), c.moneda)}
                       <small>alquiler de este mes</small>
                     </div>
                     {ajuste && (

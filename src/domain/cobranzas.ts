@@ -4,11 +4,12 @@ import type {
   EstadoCuota,
   ISODate,
   ItemCuota,
+  MontoPactado,
   Pago,
   Periodo,
   ValorIndice,
 } from './types';
-import { montoVigente, periodosDelContrato } from './contratos';
+import { montosPactados, montoVigente, periodosDelContrato } from './contratos';
 import {
   diasEntre,
   fechaDeVencimiento,
@@ -19,8 +20,13 @@ import {
 } from './util';
 
 /** Arma (sin persistir) la cuota de un contrato para un período. */
-export function armarCuota(c: Contrato, periodo: Periodo, indices: ValorIndice[]): Cuota {
-  const alquiler = montoVigente(c, periodo, indices);
+export function armarCuota(
+  c: Contrato,
+  periodo: Periodo,
+  indices: ValorIndice[],
+  pactados: MontoPactado[] = [],
+): Cuota {
+  const alquiler = montoVigente(c, periodo, indices, pactados);
   const items: ItemCuota[] = [{ descripcion: 'Alquiler', monto: alquiler, tipo: 'alquiler' }];
 
   // Los servicios van sin importe: se completa al cobrar, con lo que dice
@@ -61,10 +67,11 @@ export function generarCuotasFaltantes(
 
   for (const c of contratos) {
     if (c.estado !== 'activo') continue;
+    const pactados = montosPactados(c, cuotasExistentes);
     for (const periodo of periodosDelContrato(c)) {
       if (periodo > hastaPeriodo) break;
       if (emitidas.has(`${c.id}|${periodo}`)) continue;
-      nuevas.push(armarCuota(c, periodo, indices));
+      nuevas.push(armarCuota(c, periodo, indices, pactados));
     }
   }
   return nuevas;
@@ -291,30 +298,69 @@ export function completarItems(cuota: Cuota, montos: Map<number, number>): Cuota
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
 }
 
-/** Cómo figura en la cuota (y en el recibo) lo que se dejó de cobrar. */
-export const AJUSTE_AL_COBRAR = 'Ajuste acordado al cobrar';
-
 /**
- * No hay pagos parciales: lo que se cobra cancela la cuota. Si se cobra menos
- * que el saldo, la diferencia se descuenta de la cuota como un ajuste, así no
- * queda deuda y el recibo muestra el descuento.
+ * No hay pagos parciales: lo que se cobra cancela la cuota. Si se cobra otro
+ * importe que el saldo, la diferencia va al alquiler, que queda marcado como
+ * pactado: ese pasa a ser el valor del alquiler del contrato y las
+ * actualizaciones siguientes se calculan sobre él.
  */
-export function ajustarAlCobrado(cuota: Cuota, pagos: Pago[], monto: number): Cuota {
-  const diferencia = redondear(saldoDeCuota(cuota, pagos) - monto);
-  if (diferencia <= 0.01) return cuota;
-  const items: ItemCuota[] = [
-    ...cuota.items,
-    { descripcion: AJUSTE_AL_COBRAR, monto: -diferencia, tipo: 'alquiler' },
-  ];
+export function fijarAlquilerAlCobrar(cuota: Cuota, pagos: Pago[], monto: number): Cuota {
+  if (pagos.some((p) => p.cuotaId === cuota.id)) return cuota;
+  const diferencia = redondear(monto - saldoDeCuota(cuota, pagos));
+  if (Math.abs(diferencia) <= 0.01) return cuota;
+  const indice = cuota.items.findIndex((i) => i.tipo === 'alquiler');
+  if (indice === -1) return cuota;
+  const items = cuota.items.map((item, i) =>
+    i === indice
+      ? {
+          ...item,
+          monto: Math.max(0, redondear(item.monto + diferencia)),
+          pactado: true,
+          montoOriginal: item.montoOriginal ?? item.monto,
+        }
+      : item,
+  );
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
 }
 
-/** Al borrar el último cobro de una cuota, el ajuste que se hizo al cobrar se deshace. */
-export function sinAjusteAlCobrar(cuota: Cuota, pagos: Pago[]): Cuota {
+/** Al borrar el cobro de una cuota, el alquiler vuelve al valor que tenía. */
+export function sinAlquilerFijado(cuota: Cuota, pagos: Pago[]): Cuota {
   if (pagos.some((p) => p.cuotaId === cuota.id)) return cuota;
-  if (!cuota.items.some((i) => i.descripcion === AJUSTE_AL_COBRAR)) return cuota;
-  const items = cuota.items.filter((i) => i.descripcion !== AJUSTE_AL_COBRAR);
+  if (!cuota.items.some((i) => i.pactado)) return cuota;
+  const items = cuota.items.map((item) => {
+    if (!item.pactado) return item;
+    const { pactado: _p, montoOriginal, ...resto } = item;
+    return { ...resto, monto: montoOriginal ?? item.monto };
+  });
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
+}
+
+/**
+ * Vuelve a poner el alquiler en las cuotas del contrato posteriores a
+ * `despuesDe` que todavía no se cobraron, con el valor que rige ahora
+ * (después de fijar o deshacer un valor pactado). Lo cobrado no se toca.
+ */
+export function recalcularAlquileres(
+  c: Contrato,
+  cuotas: Cuota[],
+  pagos: Pago[],
+  indices: ValorIndice[],
+  despuesDe: Periodo,
+): Cuota[] {
+  const pactados = montosPactados(c, cuotas);
+  const cobradas = new Set(pagos.map((p) => p.cuotaId));
+  return cuotas.map((cuota) => {
+    if (cuota.contratoId !== c.id || cuota.periodo <= despuesDe) return cuota;
+    if (cuota.estado === 'anulada' || cobradas.has(cuota.id)) return cuota;
+    const valor = montoVigente(c, cuota.periodo, indices, pactados);
+    let cambio = false;
+    const items = cuota.items.map((item) => {
+      if (item.tipo !== 'alquiler' || item.pactado || item.monto === valor) return item;
+      cambio = true;
+      return { ...item, monto: valor };
+    });
+    return cambio ? { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) } : cuota;
+  });
 }
 
 /**

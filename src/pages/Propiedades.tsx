@@ -5,7 +5,7 @@ import { Avatar, Campo, Modal, Nota, Pastilla, Segmentos, Vacio } from '../compo
 import { ConfirmarBorrado } from '../components/Confirmar';
 import { IconoBuscar, IconoMas, IconoPropiedades } from '../components/iconos';
 import { useApp, useDb } from '../data/store';
-import { montoVigente } from '../domain/contratos';
+import { montosPactados, montoVigente } from '../domain/contratos';
 import { direccionDe } from '../domain/propiedades';
 import type { EstadoPropiedad, Propiedad, TipoPropiedad } from '../domain/types';
 import { formatearMoneda, incluyeTexto, nuevoId, periodoActual } from '../domain/util';
@@ -142,7 +142,7 @@ export default function Propiedades() {
 
                   <div className="carta__pie">
                     <div className="carta__monto">
-                      {contrato ? formatearMoneda(montoVigente(contrato, periodoActual(), db.indices), contrato.moneda) : '—'}
+                      {contrato ? formatearMoneda(montoVigente(contrato, periodoActual(), db.indices, montosPactados(contrato, db.cuotas)), contrato.moneda) : '—'}
                       <small>{contrato ? 'alquiler vigente' : 'sin contrato'}</small>
                     </div>
                     <div className="mini tenue" style={{ textAlign: 'right' }}>

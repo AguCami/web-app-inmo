@@ -35,7 +35,7 @@ import {
   resumenCobranza,
   saldoDeCuota,
 } from '../domain/cobranzas';
-import { cronogramaAjustes, ETIQUETA_INDICE, montoVigente, vigenciaContrato } from '../domain/contratos';
+import { cronogramaAjustes, ETIQUETA_INDICE, montosPactados, montoVigente, vigenciaContrato } from '../domain/contratos';
 import { direccionDe } from '../domain/propiedades';
 import type { Cuota, Novedad } from '../domain/types';
 import {
@@ -73,7 +73,7 @@ export default function ContratoDetalle() {
     [db.cuotas, id],
   );
   const cronograma = useMemo(
-    () => (contrato ? cronogramaAjustes(contrato, db.indices) : []),
+    () => (contrato ? cronogramaAjustes(contrato, db.indices, montosPactados(contrato, db.cuotas)) : []),
     [contrato, db.indices],
   );
   const resumen = useMemo(
@@ -134,7 +134,7 @@ export default function ContratoDetalle() {
         <div className="grid grid--resumen">
           <Dato
             etiqueta="Alquiler de este mes"
-            valor={formatearMoneda(montoVigente(contrato, periodoActual(), db.indices), contrato.moneda)}
+            valor={formatearMoneda(montoVigente(contrato, periodoActual(), db.indices, montosPactados(contrato, db.cuotas)), contrato.moneda)}
             pie={`${ETIQUETA_INDICE[contrato.indiceAjuste]} · cada ${contrato.mesesAjuste} meses`}
           />
           <Dato
@@ -268,15 +268,18 @@ export default function ContratoDetalle() {
                         <strong style={{ fontFamily: 'var(--fuente-titulo)', fontSize: 16 }}>
                           {formatearMoneda(t.monto, contrato.moneda)}
                         </strong>
-                        {i > 0 && (
+                        {i > 0 && !t.pactado && (
                           <Pastilla tono="acento">+{t.variacionPct.toFixed(2).replace('.', ',')} %</Pastilla>
                         )}
+                        {t.pactado && <Pastilla>Valor cobrado</Pastilla>}
                         {vigente && <Pastilla tono="ok">Rige ahora</Pastilla>}
                         {futuro && <Pastilla>Proyectado</Pastilla>}
                       </div>
                       <div className="mini tenue" style={{ marginTop: 2 }}>
                         {formatearPeriodo(t.periodoDesde, true)} a {formatearPeriodo(t.periodoHasta, true)}
-                        {i > 0 && ` · coeficiente ${t.coeficiente.toFixed(4).replace('.', ',')}`}
+                        {t.pactado
+                          ? ' · se cobró este valor y las actualizaciones siguientes se calculan sobre él'
+                          : i > 0 && ` · coeficiente ${t.coeficiente.toFixed(4).replace('.', ',')}`}
                       </div>
                     </div>
                   </div>

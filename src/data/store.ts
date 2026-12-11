@@ -14,7 +14,7 @@ import type {
   Propiedad,
   ValorIndice,
 } from '../domain/types';
-import { ajustarAlCobrado, completarItems, sinAjusteAlCobrar, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
+import { completarItems, fijarAlquilerAlCobrar, recalcularAlquileres, sinAlquilerFijado, generarCuotasFaltantes, pagosDeSaldoPrevio, siguienteNumeroRecibo } from '../domain/cobranzas';
 import { armarLiquidacion } from '../domain/liquidaciones';
 import { sanear, type ColeccionBorrable } from '../domain/integridad';
 import { hoy, nuevoId, periodoActual } from '../domain/util';
@@ -97,7 +97,10 @@ interface EstadoApp {
   anularCuota: (cuotaId: ID) => void;
   /** Pone los importes de los servicios que se completan al cobrar (por posición del ítem). */
   completarCuota: (cuota: Cuota, montos: Map<number, number>) => void;
-  /** Si se cobra menos que el saldo, descuenta la diferencia: no hay pagos parciales. */
+  /**
+   * No hay pagos parciales: si se cobra otro importe, ese pasa a ser el
+   * alquiler del contrato y las cuotas siguientes se recalculan sobre él.
+   */
   ajustarCuotaAlCobro: (cuotaId: ID, monto: number) => void;
   /** Da por pagadas todas las cuotas hasta ese mes (sin recibo ni liquidación). Devuelve cuántas. */
   saldarHasta: (periodo: Periodo) => number;
@@ -402,10 +405,16 @@ export const useApp = create<EstadoApp>((set, get) => {
       })),
 
     ajustarCuotaAlCobro: (cuotaId, monto) =>
-      mutar((db) => ({
-        ...db,
-        cuotas: db.cuotas.map((c) => (c.id === cuotaId ? ajustarAlCobrado(c, db.pagos, monto) : c)),
-      })),
+      mutar((db) => {
+        const cuota = db.cuotas.find((c) => c.id === cuotaId);
+        if (!cuota) return db;
+        const fijada = fijarAlquilerAlCobrar(cuota, db.pagos, monto);
+        if (fijada === cuota) return db;
+        let cuotas = db.cuotas.map((c) => (c.id === cuotaId ? fijada : c));
+        const contrato = db.contratos.find((c) => c.id === cuota.contratoId);
+        if (contrato) cuotas = recalcularAlquileres(contrato, cuotas, db.pagos, db.indices, cuota.periodo);
+        return { ...db, cuotas };
+      }),
 
     registrarPago: (pago) => {
       const nuevo: Pago = {
@@ -419,8 +428,17 @@ export const useApp = create<EstadoApp>((set, get) => {
 
     eliminarPago: (pagoId) =>
       mutar((db) => {
+        const pago = db.pagos.find((p) => p.id === pagoId);
         const pagos = db.pagos.filter((p) => p.id !== pagoId);
-        return { ...db, pagos, cuotas: db.cuotas.map((c) => sinAjusteAlCobrar(c, pagos)) };
+        const cuota = db.cuotas.find((c) => c.id === pago?.cuotaId);
+        if (!cuota) return { ...db, pagos };
+        // Si al cobrarla se había fijado otro alquiler, vuelve al anterior.
+        const restaurada = sinAlquilerFijado(cuota, pagos);
+        if (restaurada === cuota) return { ...db, pagos };
+        let cuotas = db.cuotas.map((c) => (c.id === cuota.id ? restaurada : c));
+        const contrato = db.contratos.find((c) => c.id === cuota.contratoId);
+        if (contrato) cuotas = recalcularAlquileres(contrato, cuotas, pagos, db.indices, cuota.periodo);
+        return { ...db, pagos, cuotas };
       }),
 
     generarLiquidaciones: (periodo) => {

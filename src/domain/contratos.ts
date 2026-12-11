@@ -1,6 +1,8 @@
 import type {
   Contrato,
+  Cuota,
   IndiceAjuste,
+  MontoPactado,
   ISODate,
   Periodo,
   TramoAjuste,
@@ -81,23 +83,47 @@ export function periodosDelContrato(c: Contrato): Periodo[] {
 }
 
 /**
+ * Los valores de alquiler que se fijaron al cobrar (cuando se cobró otro
+ * importe que el calculado). Salen de las cuotas cobradas del contrato.
+ */
+export function montosPactados(c: Contrato, cuotas: Cuota[]): MontoPactado[] {
+  const pactados: MontoPactado[] = [];
+  for (const cuota of cuotas) {
+    if (cuota.contratoId !== c.id || cuota.estado === 'anulada') continue;
+    const alquiler = cuota.items.find((i) => i.tipo === 'alquiler' && i.pactado);
+    if (alquiler) pactados.push({ periodo: cuota.periodo, monto: alquiler.monto });
+  }
+  return pactados.sort((a, b) => a.periodo.localeCompare(b.periodo));
+}
+
+/**
  * Cronograma de actualizaciones: un tramo por cada ventana de `mesesAjuste`.
  * El monto de cada tramo se calcula encadenando el coeficiente del índice
  * respecto del tramo anterior (equivale a monto inicial × índice(t)/índice(0)).
+ *
+ * Si en algún mes se cobró otro valor (`pactados`), desde ese mes rige ese
+ * valor y las actualizaciones siguientes se aplican sobre él.
  */
-export function cronogramaAjustes(c: Contrato, indices: ValorIndice[]): TramoAjuste[] {
+export function cronogramaAjustes(
+  c: Contrato,
+  indices: ValorIndice[],
+  pactados: MontoPactado[] = [],
+): TramoAjuste[] {
   const inicio = periodoDe(c.fechaInicio);
   const meses = mesesDeContrato(c);
   const paso = Math.max(1, c.mesesAjuste);
+  const fin = sumarPeriodos(inicio, meses - 1);
+  const pactadoEn = new Map(pactados.map((p) => [p.periodo, p.monto]));
   const tramos: TramoAjuste[] = [];
 
   let monto = c.montoInicial;
-  for (let offset = 0; offset < meses; offset += paso) {
-    const periodoDesde = sumarPeriodos(inicio, offset);
-    const periodoHasta = sumarPeriodos(inicio, Math.min(offset + paso - 1, meses - 1));
+  for (let offset = 0; offset < meses; offset += 1) {
+    const periodo = sumarPeriodos(inicio, offset);
+    const anterior = monto;
+    const tocaAjuste = offset > 0 && offset % paso === 0;
     let coeficiente = 1;
 
-    if (offset > 0) {
+    if (tocaAjuste) {
       if (c.indiceAjuste === 'PORCENTAJE_FIJO') {
         coeficiente = 1 + (c.porcentajeFijo ?? 0) / 100;
       } else if (c.indiceAjuste !== 'SIN_AJUSTE') {
@@ -105,28 +131,45 @@ export function cronogramaAjustes(c: Contrato, indices: ValorIndice[]): TramoAju
         // todavía no se publicó, la ventana se corre hacia atrás hasta el
         // último publicado: con ajuste cada 4 meses y octubre sin dato, se
         // usan junio, julio, agosto y septiembre.
-        const fin = ultimoPublicadoHasta(indices, periodoDesde, c.indiceAjuste) ?? periodoDesde;
-        const anterior = valorIndice(indices, sumarPeriodos(fin, -paso), c.indiceAjuste);
-        const actual = valorIndice(indices, fin, c.indiceAjuste);
-        coeficiente = anterior.valor > 0 ? actual.valor / anterior.valor : 1;
+        const ultimo = ultimoPublicadoHasta(indices, periodo, c.indiceAjuste) ?? periodo;
+        const previo = valorIndice(indices, sumarPeriodos(ultimo, -paso), c.indiceAjuste);
+        const actual = valorIndice(indices, ultimo, c.indiceAjuste);
+        coeficiente = previo.valor > 0 ? actual.valor / previo.valor : 1;
       }
       monto = redondear(monto * coeficiente, 2);
     }
 
-    tramos.push({
-      periodoDesde,
-      periodoHasta,
-      monto,
-      coeficiente: redondear(coeficiente, 4),
-      variacionPct: redondear((coeficiente - 1) * 100, 2),
-    });
+    // Lo que se cobró manda: es el valor del alquiler desde ese mes.
+    const pactado = pactadoEn.get(periodo);
+    const conPactado = pactado !== undefined && (offset === 0 || pactado !== monto);
+    if (conPactado) {
+      monto = pactado;
+      coeficiente = offset > 0 && anterior > 0 ? monto / anterior : 1;
+    }
+
+    if (offset === 0 || tocaAjuste || conPactado) {
+      if (tramos.length) tramos[tramos.length - 1].periodoHasta = sumarPeriodos(periodo, -1);
+      tramos.push({
+        periodoDesde: periodo,
+        periodoHasta: fin,
+        monto,
+        coeficiente: redondear(coeficiente, 4),
+        variacionPct: redondear((coeficiente - 1) * 100, 2),
+        ...(conPactado ? { pactado: true } : {}),
+      });
+    }
   }
   return tramos;
 }
 
 /** Alquiler que rige en un período dado. */
-export function montoVigente(c: Contrato, periodo: Periodo, indices: ValorIndice[]): number {
-  const tramos = cronogramaAjustes(c, indices);
+export function montoVigente(
+  c: Contrato,
+  periodo: Periodo,
+  indices: ValorIndice[],
+  pactados: MontoPactado[] = [],
+): number {
+  const tramos = cronogramaAjustes(c, indices, pactados);
   const tramo = [...tramos].reverse().find((t) => t.periodoDesde <= periodo);
   return tramo?.monto ?? c.montoInicial;
 }
@@ -144,10 +187,11 @@ export function proximoAjuste(
   c: Contrato,
   indices: ValorIndice[],
   desde: Periodo = periodoDe(hoy()),
+  pactados: MontoPactado[] = [],
 ): ProximoAjuste | null {
   if (c.indiceAjuste === 'SIN_AJUSTE' || c.estado !== 'activo') return null;
-  const tramos = cronogramaAjustes(c, indices);
-  const idx = tramos.findIndex((t, i) => i > 0 && t.periodoDesde > desde);
+  const tramos = cronogramaAjustes(c, indices, pactados);
+  const idx = tramos.findIndex((t, i) => i > 0 && !t.pactado && t.periodoDesde > desde);
   if (idx <= 0) return null;
   const tramo = tramos[idx];
   const fecha = `${tramo.periodoDesde}-01`;

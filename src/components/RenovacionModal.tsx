@@ -5,6 +5,7 @@ import {
   ETIQUETA_INDICE,
   contratoRenovado,
   mesesDeContrato,
+  montosPactados,
   montoVigente,
   siguienteNumeroContrato,
 } from '../domain/contratos';
@@ -45,7 +46,7 @@ export function RenovacionModal({
     () => contratoRenovado(contrato, db.indices, siguienteNumeroContrato(db.contratos)),
     [contrato, db.indices, db.contratos],
   );
-  const montoAlFinal = montoVigente(contrato, periodoDe(propuesta.fechaInicio), db.indices);
+  const montoAlFinal = montoVigente(contrato, periodoDe(propuesta.fechaInicio), db.indices, montosPactados(contrato, db.cuotas));
 
   const [f, setF] = useState({
     numero: propuesta.numero,

@@ -102,7 +102,7 @@ interface EstadoApp {
    * alquiler del contrato y las cuotas siguientes se recalculan sobre él.
    */
   ajustarCuotaAlCobro: (cuotaId: ID, monto: number) => void;
-  /** Cambia a mano el alquiler de una cuota sin cobrar; las siguientes se recalculan. */
+  /** Cambia a mano el alquiler de una cuota (cobrada o no); las siguientes se recalculan. */
   cambiarAlquilerDeCuota: (cuotaId: ID, monto: number) => void;
   /** Da por pagadas todas las cuotas hasta ese mes (sin recibo ni liquidación). Devuelve cuántas. */
   saldarHasta: (periodo: Periodo) => number;
@@ -425,8 +425,9 @@ export const useApp = create<EstadoApp>((set, get) => {
     cambiarAlquilerDeCuota: (cuotaId, monto) =>
       mutar((db) => {
         const cuota = db.cuotas.find((c) => c.id === cuotaId);
-        if (!cuota || db.pagos.some((p) => p.cuotaId === cuotaId)) return db;
-        const cambiada = fijarAlquilerManual(cuota, monto);
+        if (!cuota) return db;
+        const cobrada = db.pagos.some((p) => p.cuotaId === cuotaId);
+        const cambiada = fijarAlquilerManual(cuota, monto, cobrada);
         if (cambiada === cuota) return db;
         let cuotas = db.cuotas.map((c) => (c.id === cuotaId ? cambiada : c));
         const contrato = db.contratos.find((c) => c.id === cuota.contratoId);

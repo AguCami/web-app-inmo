@@ -15,6 +15,7 @@ import {
   vigenciaContrato,
   type VigenciaContrato,
 } from '../domain/contratos';
+import { valorAlquilerDeCuota } from '../domain/cobranzas';
 import { direccionDe } from '../domain/propiedades';
 import type { Adjunto, Contrato, IndiceAjuste } from '../domain/types';
 import {
@@ -309,11 +310,30 @@ export function FormularioContrato({
     }
   };
 
+  // El valor de la cuota de este mes, para cambiarlo a mano. Rige desde este
+  // mes y las actualizaciones siguientes se calculan sobre él.
+  const cambiarAlquilerDeCuota = useApp((e) => e.cambiarAlquilerDeCuota);
+  const periodoCuota = periodoActual();
+  const cuotaActual = esNuevo
+    ? undefined
+    : db.cuotas.find((c) => c.contratoId === contrato.id && c.periodo === periodoCuota && c.estado !== 'anulada');
+  const valorCuotaActual = cuotaActual ? valorAlquilerDeCuota(cuotaActual) : undefined;
+  const cuotaCobrada = cuotaActual ? db.pagos.some((p) => p.cuotaId === cuotaActual.id) : false;
+  const [valorCuota, setValorCuota] = useState<string>(valorCuotaActual !== undefined ? String(valorCuotaActual) : '');
+  const valorCuotaNum = Number(valorCuota);
+  const cambiaValorCuota =
+    valorCuotaActual !== undefined &&
+    valorCuota.trim() !== '' &&
+    Number.isFinite(valorCuotaNum) &&
+    valorCuotaNum > 0 &&
+    Math.abs(valorCuotaNum - valorCuotaActual) > 0.001;
+
   const guardar = () => {
     // El número se vuelve a calcular al guardar: si mientras tanto se cargó
     // otro contrato, este toma el siguiente y no se repite.
     const final = esNuevo ? { ...f, numero: siguienteNumeroContrato(db.contratos) } : f;
     onGuardar(final);
+    if (cuotaActual && cambiaValorCuota) cambiarAlquilerDeCuota(cuotaActual.id, valorCuotaNum);
     if (copiaPendiente) {
       void adjuntar(final.id, copiaPendiente, { descripcion: COPIA_FIRMADA }).catch((e) =>
         window.alert(e instanceof Error ? e.message : 'No se pudo subir la copia del contrato.'),
@@ -406,6 +426,25 @@ export function FormularioContrato({
             onChange={(e) => set('montoInicial', Number(e.target.value))}
           />
         </Campo>
+        {cuotaActual && valorCuotaActual !== undefined && (
+          <Campo
+            etiqueta={`Cobranza: valor de la cuota actual (${formatearPeriodo(periodoCuota, true)})`}
+            ayuda={
+              cuotaCobrada
+                ? 'Ya se cobró: lo cobrado no cambia. El valor nuevo rige desde este mes y las cuotas y actualizaciones siguientes se calculan sobre él.'
+                : 'Es el alquiler de este mes. Si lo cambiás, las actualizaciones siguientes se calculan sobre el valor nuevo.'
+            }
+          >
+            <input
+              className="entrada-num"
+              type="number"
+              min={0}
+              step="0.01"
+              value={valorCuota}
+              onChange={(e) => setValorCuota(e.target.value)}
+            />
+          </Campo>
+        )}
         <Campo etiqueta="Vence el día">
           <input
             className="entrada-num"

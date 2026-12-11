@@ -324,21 +324,37 @@ export function fijarAlquilerAlCobrar(cuota: Cuota, pagos: Pago[], monto: number
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
 }
 
+/** El valor del alquiler que rige en una cuota: el fijado a mano, o el de la cuota. */
+export function valorAlquilerDeCuota(cuota: Cuota): number | undefined {
+  const item = cuota.items.find((i) => i.tipo === 'alquiler');
+  return item ? (item.valorPactado ?? item.monto) : undefined;
+}
+
 /**
- * Cambia a mano el alquiler de una cuota que todavía no se cobró. Queda como
- * valor pactado: rige desde ese mes y las actualizaciones siguientes se
- * calculan sobre él. Si se vuelve a poner el valor calculado, deja de serlo.
+ * Cambia a mano el alquiler de una cuota. Queda como valor pactado: rige
+ * desde ese mes y las actualizaciones siguientes se calculan sobre él.
+ *
+ *  · Sin cobrar: cambia el importe de la cuota. Si se vuelve a poner el valor
+ *    calculado, deja de ser pactado.
+ *  · Ya cobrada: lo cobrado no se toca (si no, quedaría deuda o un cobro de
+ *    más); el valor queda anotado aparte y rige para lo que sigue.
  */
-export function fijarAlquilerManual(cuota: Cuota, monto: number): Cuota {
+export function fijarAlquilerManual(cuota: Cuota, monto: number, cobrada = false): Cuota {
   const indice = cuota.items.findIndex((i) => i.tipo === 'alquiler');
   if (indice === -1) return cuota;
   const item = cuota.items[indice];
   const valor = Math.max(0, redondear(monto));
-  if (valor === item.monto) return cuota;
-  const original = item.montoOriginal ?? item.monto;
-  const { pactado: _p, montoOriginal: _m, ...base } = item;
-  const nuevo: ItemCuota =
-    valor === original ? { ...base, monto: valor } : { ...base, monto: valor, pactado: true, montoOriginal: original };
+  if (valor === (item.valorPactado ?? item.monto)) return cuota;
+
+  let nuevo: ItemCuota;
+  if (cobrada) {
+    const { valorPactado: _v, ...base } = item;
+    nuevo = valor === item.monto ? base : { ...base, valorPactado: valor };
+  } else {
+    const original = item.montoOriginal ?? item.monto;
+    const { pactado: _p, montoOriginal: _m, valorPactado: _v, ...base } = item;
+    nuevo = valor === original ? { ...base, monto: valor } : { ...base, monto: valor, pactado: true, montoOriginal: original };
+  }
   const items = cuota.items.map((it, i) => (i === indice ? nuevo : it));
   return { ...cuota, items, total: redondear(sumar(items, (i) => i.monto)) };
 }

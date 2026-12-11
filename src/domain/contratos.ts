@@ -90,8 +90,8 @@ export function montosPactados(c: Contrato, cuotas: Cuota[]): MontoPactado[] {
   const pactados: MontoPactado[] = [];
   for (const cuota of cuotas) {
     if (cuota.contratoId !== c.id || cuota.estado === 'anulada') continue;
-    const alquiler = cuota.items.find((i) => i.tipo === 'alquiler' && i.pactado);
-    if (alquiler) pactados.push({ periodo: cuota.periodo, monto: alquiler.monto });
+    const alquiler = cuota.items.find((i) => i.tipo === 'alquiler' && (i.pactado || i.valorPactado !== undefined));
+    if (alquiler) pactados.push({ periodo: cuota.periodo, monto: alquiler.valorPactado ?? alquiler.monto });
   }
   return pactados.sort((a, b) => a.periodo.localeCompare(b.periodo));
 }

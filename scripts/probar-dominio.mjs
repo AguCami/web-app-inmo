@@ -404,6 +404,13 @@ ok('volver al calculado deja de ser valor pactado', vuelta.items[0].pactado === 
 ok('el valor a mano rige para las actualizaciones',
   contratos.montoVigente(ctoPact, '2027-02', [], contratos.montosPactados(ctoPact, [cuotaAMano])) === 115500);
 
+/* ── En una cuota ya cobrada, el valor a mano no toca lo cobrado ── */
+const cobradaAMano = cobranzas.fijarAlquilerManual(cuotaNov, 120000, true);
+ok('en una cuota cobrada no cambia el importe', cobradaAMano.total === 110000);
+ok('pero el valor rige para lo que sigue',
+  contratos.montosPactados(ctoPact, [cobradaAMano])[0]?.monto === 120000 && cobranzas.valorAlquilerDeCuota(cobradaAMano) === 120000);
+ok('volver al cobrado lo borra', cobranzas.fijarAlquilerManual(cobradaAMano, 110000, true).items[0].valorPactado === undefined);
+
 /* ── Lo saldado al empezar no se vuelve a liquidar ── */
 const ctxPrevio = ctxLiq('efectivo');
 ctxPrevio.pagos = cobranzas.pagosDeSaldoPrevio(ctxPrevio.cuotas, [], '2026-10');

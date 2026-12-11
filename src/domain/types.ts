@@ -160,6 +160,12 @@ export interface ItemCuota {
   pactado?: boolean;
   /** El importe que tenía antes de cambiarlo al cobrar, para poder deshacerlo. */
   montoOriginal?: number;
+  /**
+   * Solo en el alquiler de una cuota ya cobrada: el valor del alquiler que se
+   * fijó a mano después de cobrarla. Rige desde ese mes para las
+   * actualizaciones, sin cambiar lo cobrado.
+   */
+  valorPactado?: number;
 }
 
 /** Un valor de alquiler fijado al cobrar: rige desde ese período. */
